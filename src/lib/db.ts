@@ -1,0 +1,247 @@
+import type {
+  ApiProfile,
+  AppSettings,
+  BackupBundle,
+  CharacterCard,
+  ChatSession,
+  PresetProfile,
+} from '../types/tavern';
+
+const DB_NAME = 'pocket_tavern_db';
+const DB_VERSION = 1;
+
+export const DEFAULT_API_PROFILES: ApiProfile[] = [
+  {
+    id: 'gemini-relay-openai',
+    name: 'Gemini 中转站 (OpenAI格式)',
+    kind: 'gemini-relay-openai',
+    baseUrl: 'https://your-relay.example.com/v1',
+    apiKey: '',
+    model: 'gemini-2.5-pro',
+    useProxy: true,
+    stream: true,
+    temperature: 0.85,
+    topP: 0.95,
+    maxTokens: 8192,
+    contextLimit: 60000,
+    geminiDisableSafety: true,
+  },
+  {
+    id: 'gemini-native',
+    name: 'Gemini 中转站 (原生格式)',
+    kind: 'gemini-native',
+    baseUrl: 'https://your-relay.example.com',
+    apiKey: '',
+    model: 'gemini-2.5-pro',
+    useProxy: true,
+    stream: true,
+    temperature: 0.85,
+    topP: 0.95,
+    maxTokens: 8192,
+    contextLimit: 60000,
+    geminiDisableSafety: true,
+  },
+  {
+    id: 'deepseek-official',
+    name: 'DeepSeek 官方接口',
+    kind: 'deepseek-official',
+    baseUrl: 'https://api.deepseek.com/v1',
+    apiKey: '',
+    model: 'deepseek-chat',
+    useProxy: true,
+    stream: true,
+    temperature: 1.0,
+    topP: 0.95,
+    maxTokens: 8192,
+    contextLimit: 60000,
+    geminiDisableSafety: false,
+  },
+  {
+    id: 'openai-relay',
+    name: '通用中转站 (OpenAI格式)',
+    kind: 'openai-relay',
+    baseUrl: 'https://your-relay.example.com/v1',
+    apiKey: '',
+    model: 'claude-3-7-sonnet-20250219',
+    useProxy: true,
+    stream: true,
+    temperature: 0.85,
+    topP: 0.95,
+    maxTokens: 8192,
+    contextLimit: 60000,
+    geminiDisableSafety: false,
+  },
+];
+
+export const DEFAULT_PRESETS: PresetProfile[] = [
+  {
+    id: 'balanced-rp',
+    name: '默认沉浸预设（推荐）',
+    systemPrompt:
+      '你正在进行沉浸式互动小说/角色扮演演绎。请严格遵循角色设定、世界观条目与既定输出格式要求，以生动细腻的叙事推进剧情，不要代替 {{user}} 做决定或发言。如果角色设定或世界书要求在回复末尾输出状态更新标签（如 <updatevariable>、<state_bar> 等），请严格按格式输出，不要遗漏。',
+    postHistoryPrompt: '',
+    injectCharFields: true,
+  },
+  {
+    id: 'card-native',
+    name: '重度卡直通预设（零额外干预）',
+    systemPrompt: '',
+    postHistoryPrompt: '',
+    injectCharFields: true,
+  },
+];
+
+export function createDefaultSettings(): AppSettings {
+  return {
+    userName: '旅人',
+    userPersona: '',
+    proxyAccessPassword: '',
+    activeApiId: DEFAULT_API_PROFILES[0].id,
+    apiProfiles: DEFAULT_API_PROFILES.map((p) => ({ ...p })),
+    activePresetId: DEFAULT_PRESETS[0].id,
+    presets: DEFAULT_PRESETS.map((p) => ({ ...p })),
+    globalVariables: {},
+  };
+}
+
+function openDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains('cards')) {
+        db.createObjectStore('cards', { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains('chats')) {
+        db.createObjectStore('chats', { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains('kv')) {
+        db.createObjectStore('kv', { keyPath: 'key' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function withStore<T>(
+  storeName: string,
+  mode: IDBTransactionMode,
+  fn: (store: IDBObjectStore) => IDBRequest<T>
+): Promise<T> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, mode);
+    const store = tx.objectStore(storeName);
+    const req = fn(store);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function getAllCards(): Promise<CharacterCard[]> {
+  const cards = await withStore<CharacterCard[]>('cards', 'readonly', (s) => s.getAll());
+  return (cards || []).sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export async function saveCard(card: CharacterCard): Promise<void> {
+  await withStore('cards', 'readwrite', (s) => s.put({ ...card, updatedAt: Date.now() }));
+}
+
+export async function deleteCard(cardId: string): Promise<void> {
+  await withStore('cards', 'readwrite', (s) => s.delete(cardId));
+  const chats = await getAllChats();
+  for (const c of chats) {
+    if (c.cardId === cardId) {
+      await deleteChat(c.id);
+    }
+  }
+}
+
+export async function getAllChats(): Promise<ChatSession[]> {
+  const chats = await withStore<ChatSession[]>('chats', 'readonly', (s) => s.getAll());
+  return (chats || []).sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export async function saveChat(chat: ChatSession): Promise<void> {
+  await withStore('chats', 'readwrite', (s) => s.put({ ...chat, updatedAt: Date.now() }));
+}
+
+export async function deleteChat(chatId: string): Promise<void> {
+  await withStore('chats', 'readwrite', (s) => s.delete(chatId));
+}
+
+export async function loadSettings(): Promise<AppSettings> {
+  const row = await withStore<{ key: string; value: AppSettings } | undefined>(
+    'kv',
+    'readonly',
+    (s) => s.get('settings')
+  );
+  if (!row?.value) return createDefaultSettings();
+  const defaults = createDefaultSettings();
+  return {
+    ...defaults,
+    ...row.value,
+    apiProfiles: row.value.apiProfiles?.length ? row.value.apiProfiles : defaults.apiProfiles,
+    presets: row.value.presets?.length ? row.value.presets : defaults.presets,
+  };
+}
+
+export async function saveSettings(settings: AppSettings): Promise<void> {
+  await withStore('kv', 'readwrite', (s) => s.put({ key: 'settings', value: settings }));
+}
+
+export async function exportFullBackup(): Promise<BackupBundle> {
+  const [cards, chats, settings] = await Promise.all([
+    getAllCards(),
+    getAllChats(),
+    loadSettings(),
+  ]);
+  return {
+    version: 1,
+    app: 'pocket-tavern',
+    exportedAt: Date.now(),
+    cards,
+    chats,
+    settings,
+  };
+}
+
+export async function importFullBackup(
+  bundle: BackupBundle,
+  mode: 'merge' | 'replace' = 'merge'
+): Promise<{ cardsCount: number; chatsCount: number }> {
+  if (!bundle || bundle.app !== 'pocket-tavern' || !Array.isArray(bundle.cards)) {
+    throw new Error('备份文件格式不正确，无法导入');
+  }
+  const db = await openDb();
+  const tx = db.transaction(['cards', 'chats', 'kv'], 'readwrite');
+  const cardStore = tx.objectStore('cards');
+  const chatStore = tx.objectStore('chats');
+  const kvStore = tx.objectStore('kv');
+
+  if (mode === 'replace') {
+    cardStore.clear();
+    chatStore.clear();
+  }
+
+  for (const card of bundle.cards) {
+    cardStore.put(card);
+  }
+  for (const chat of bundle.chats || []) {
+    chatStore.put(chat);
+  }
+  if (bundle.settings) {
+    kvStore.put({ key: 'settings', value: bundle.settings });
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+
+  return {
+    cardsCount: bundle.cards.length,
+    chatsCount: (bundle.chats || []).length,
+  };
+}
