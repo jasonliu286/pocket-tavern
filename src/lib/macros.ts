@@ -185,5 +185,71 @@ export function substituteMacros(input: string, ctx: MacroContext): string {
     return formatVarValue(getByPath(ctx.mvuStatData, subPath.trim()));
   });
 
+  // 10. 柏宝书公开宏（若插件已加载则从 STBaiBaiBook API 读取）
+  const bbsApi = (
+    globalThis as {
+      STBaiBaiBook?: {
+        getSnapshot?: (opts?: { floor?: number; at?: 'before' | 'after' }) => Record<string, unknown>;
+        getHistory?: (opts?: { before?: number }) => { relativeText?: string };
+        getInjectedHistory?: () => { relativeText?: string };
+        getVar?: (path: string, opts?: { floor?: number; at?: 'before' | 'after' }) => unknown;
+        getFloor?: (floor: number) => unknown;
+      };
+    }
+  ).STBaiBaiBook;
+  if (bbsApi && /\{\{bbs/i.test(out)) {
+    const bbsScalar = (val: unknown): string => {
+      if (val === undefined || val === null) return '';
+      if (typeof val === 'string') return val;
+      if (typeof val === 'number' || typeof val === 'boolean') return String(val);
+      try {
+        return JSON.stringify(val);
+      } catch {
+        return String(val);
+      }
+    };
+    const safeBbs = (fn: () => unknown): string => {
+      try {
+        return bbsScalar(fn());
+      } catch {
+        return '';
+      }
+    };
+    const parseFloor = (raw?: string): number | undefined => {
+      if (!raw || !raw.trim()) return undefined;
+      const n = Number(raw.trim());
+      return Number.isInteger(n) ? n : undefined;
+    };
+    const parseAt = (raw?: string): 'before' | 'after' | undefined => {
+      if (!raw || !raw.trim()) return undefined;
+      const v = raw.trim().toLowerCase();
+      return v === 'before' || v === 'after' ? v : undefined;
+    };
+
+    out = out
+      .replace(/\{\{bbsVars\}\}/gi, () => safeBbs(() => bbsApi.getSnapshot?.()?.vars))
+      .replace(/\{\{bbsState\}\}/gi, () => safeBbs(() => bbsApi.getSnapshot?.()?.state))
+      .replace(/\{\{bbsInjectedHistory\}\}/gi, () => safeBbs(() => bbsApi.getInjectedHistory?.()?.relativeText))
+      .replace(/\{\{bbsHistory(?:::([^}]*))?\}\}/gi, (_, beforeRaw?: string) =>
+        safeBbs(() => bbsApi.getHistory?.({ before: parseFloor(beforeRaw) })?.relativeText)
+      )
+      .replace(/\{\{bbsSnapshot(?:::([^:}]+)(?:::([^}]+))?)?\}\}/gi, (_, floorRaw?: string, atRaw?: string) =>
+        safeBbs(() => bbsApi.getSnapshot?.({ floor: parseFloor(floorRaw), at: parseAt(atRaw) }))
+      )
+      .replace(
+        /\{\{bbsVar::([^:}]+)(?:::([^:}]+)(?:::([^}]+))?)?\}\}/gi,
+        (_, pathRaw: string, floorRaw?: string, atRaw?: string) =>
+          safeBbs(() =>
+            bbsApi.getVar?.(pathRaw.trim(), { floor: parseFloor(floorRaw), at: parseAt(atRaw) })
+          )
+      )
+      .replace(/\{\{bbsFloor::([^}]+)\}\}/gi, (_, floorRaw: string) =>
+        safeBbs(() => {
+          const f = parseFloor(floorRaw);
+          return f === undefined ? '' : bbsApi.getFloor?.(f);
+        })
+      );
+  }
+
   return out;
 }

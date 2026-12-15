@@ -116,6 +116,7 @@ export interface ChatMessage {
   variables?: Record<string, unknown>;
   timestamp: number;
   isHidden?: boolean;
+  extra?: Record<string, unknown>;
 }
 
 export interface ChatSession {
@@ -125,6 +126,7 @@ export interface ChatSession {
   messages: ChatMessage[];
   chatVariables: Record<string, unknown>;
   attachedWorldbookIds?: string[];
+  chatMetadata?: Record<string, unknown>;
   createdAt: number;
   updatedAt: number;
 }
@@ -204,6 +206,7 @@ export interface AppSettings {
   activePresetId: string;
   presets: PresetProfile[];
   globalVariables: Record<string, unknown>;
+  extensionSettings?: Record<string, unknown>;
 }
 
 export interface BackupBundle {

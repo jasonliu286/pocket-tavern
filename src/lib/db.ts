@@ -42,6 +42,7 @@ export function createDefaultSettings(): AppSettings {
     activePresetId: DEFAULT_PRESETS[0].id,
     presets: DEFAULT_PRESETS.map((p) => ({ ...p })),
     globalVariables: {},
+    extensionSettings: {},
   };
 }
 
@@ -173,6 +174,10 @@ export async function loadSettings(): Promise<AppSettings> {
     ...row.value,
     apiProfiles: Array.isArray(row.value.apiProfiles) ? row.value.apiProfiles : [],
     presets: row.value.presets?.length ? row.value.presets : defaults.presets,
+    extensionSettings:
+      row.value.extensionSettings && typeof row.value.extensionSettings === 'object'
+        ? row.value.extensionSettings
+        : {},
   };
 }
 

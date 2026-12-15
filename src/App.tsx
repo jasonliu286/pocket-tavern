@@ -5,6 +5,7 @@ import {
   Layers,
   Menu,
   MessageSquarePlus,
+  Puzzle,
   Send,
   Settings,
   Sparkles,
@@ -48,7 +49,17 @@ import { MessageBubble } from './components/MessageBubble';
 import { SettingsModal } from './components/SettingsModal';
 import { ControlHubModal } from './components/ControlHubModal';
 import { GreetingPickerModal } from './components/GreetingPickerModal';
+import { PluginsModal } from './components/PluginsModal';
 import type { SandboxActionEvent } from './components/SandboxFrame';
+import {
+  getExtensionPrompts,
+  getExtensionRegexScripts,
+  loadBuiltinPlugins,
+  runGenerationInterceptors,
+  ST_EVENT_TYPES,
+  stEventSource,
+  syncPluginHostState,
+} from './lib/pluginBridge';
 
 interface GreetingModalTask {
   card: CharacterCard;
@@ -111,6 +122,8 @@ export default function App() {
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true); // 桌面端折叠
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [hubOpen, setHubOpen] = useState(false);
+  const [pluginsOpen, setPluginsOpen] = useState(false);
+  const [bootstrapped, setBootstrapped] = useState(false);
   const [greetingQueue, setGreetingQueue] = useState<GreetingModalTask[]>([]);
   const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
   const [toast, setToast] = useState<string>('');
@@ -149,6 +162,7 @@ export default function App() {
         loadedChats.some((c) => c.id === prev) ? prev : loadedChats[0].id
       );
     }
+    setBootstrapped(true);
   }, []);
 
   useEffect(() => {
@@ -192,9 +206,25 @@ export default function App() {
   }, [activeChat, activeCard]);
 
   const extraDisplayRegexScripts = useMemo(
-    () => [...globalRegexScripts, ...(activePreset?.regexScripts || [])],
-    [globalRegexScripts, activePreset]
+    () => [
+      ...globalRegexScripts,
+      ...(activePreset?.regexScripts || []),
+      ...getExtensionRegexScripts(),
+    ],
+    [globalRegexScripts, activePreset, settings.extensionSettings]
   );
+
+  const handleAppendInput = useCallback((text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return false;
+    setInput((prev) => {
+      if (!prev) return trimmed;
+      if (prev.endsWith('\n\n')) return `${prev}${trimmed}`;
+      if (prev.endsWith('\n')) return `${prev}\n${trimmed}`;
+      return `${prev}\n\n${trimmed}`;
+    });
+    return true;
+  }, []);
 
   const handleToggleSidebar = () => {
     if (window.innerWidth >= 1024) {
@@ -214,6 +244,48 @@ export default function App() {
     });
     await saveChat(updated);
   }, []);
+
+  const syncHostWith = useCallback(
+    (overrides?: { activeChat?: ChatSession | null; settings?: AppSettings }) => {
+      const targetSettings = overrides?.settings ?? settings;
+      const targetChat = overrides?.activeChat !== undefined ? overrides.activeChat : activeChat;
+      syncPluginHostState({
+        cards,
+        activeCard,
+        activeChat: targetChat,
+        worldbooks,
+        settings: targetSettings,
+        activeApi,
+        callbacks: {
+          onCommitChat: async (committedChat, switchActive) => {
+            await persistChat(committedChat);
+            if (switchActive) {
+              setActiveChatId(committedChat.id);
+            }
+          },
+          onCommitSettings: async (extSettings) => {
+            setSettings((prev) => {
+              const next = { ...prev, extensionSettings: extSettings };
+              void saveSettings(next);
+              return next;
+            });
+          },
+          onShowToast: showToast,
+          onAppendInput: handleAppendInput,
+          onReloadChatView: () => {
+            setChats((prev) => [...prev]);
+          },
+        },
+      });
+    },
+    [cards, activeCard, activeChat, worldbooks, settings, activeApi, persistChat, showToast, handleAppendInput]
+  );
+
+  useEffect(() => {
+    if (!bootstrapped) return;
+    syncHostWith();
+    void loadBuiltinPlugins();
+  }, [bootstrapped, syncHostWith]);
 
   const handleImportFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -345,6 +417,7 @@ export default function App() {
         globalVariables: settings.globalVariables,
         extraWorldbooks: extraWbs,
         globalRegexScripts,
+        extensionPrompts: getExtensionPrompts(),
         contextLimitChars: activeApi.contextLimit,
       });
 
@@ -414,6 +487,9 @@ export default function App() {
               }),
             };
             await persistChat(finalChat);
+            syncHostWith({ activeChat: finalChat });
+            await stEventSource.emit(ST_EVENT_TYPES.CHARACTER_MESSAGE_RENDERED, targetIdx);
+            await stEventSource.emit(ST_EVENT_TYPES.GENERATION_ENDED);
           },
           onError: async (err) => {
             setStreamingMsgId(null);
@@ -436,7 +512,7 @@ export default function App() {
         controller.signal
       );
     },
-    [activeApi, activePreset, settings, worldbooks, globalRegexScripts, persistChat, showToast]
+    [activeApi, activePreset, settings, worldbooks, globalRegexScripts, persistChat, showToast, syncHostWith]
   );
 
   const sendMessage = useCallback(
@@ -465,6 +541,25 @@ export default function App() {
         timestamp: Date.now(),
       };
 
+      const chatWithUser: ChatSession = {
+        ...currentChat,
+        updatedAt: Date.now(),
+        messages: [...currentChat.messages, userMsg],
+      };
+
+      await persistChat(chatWithUser);
+      setActiveChatId(chatWithUser.id);
+      syncHostWith({ activeChat: chatWithUser });
+      await stEventSource.emit(ST_EVENT_TYPES.MESSAGE_SENT, chatWithUser.messages.length - 1);
+      await stEventSource.emit(ST_EVENT_TYPES.USER_MESSAGE_RENDERED, chatWithUser.messages.length - 1);
+      setTimeout(() => chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 50);
+
+      // 运行生成前拦截器（柏宝书补摘/积压拦截/向量召回）
+      const intercepted = await runGenerationInterceptors('normal');
+      if (intercepted) {
+        return;
+      }
+
       const aiMsgId = crypto.randomUUID();
       const aiMsg: ChatMessage = {
         id: aiMsgId,
@@ -473,23 +568,23 @@ export default function App() {
         content: '',
         swipes: [''],
         swipeId: 0,
-        mvuData: getLatestMvuData(currentChat.messages),
+        mvuData: getLatestMvuData(chatWithUser.messages),
         timestamp: Date.now(),
       };
 
       const nextChat: ChatSession = {
-        ...currentChat,
+        ...chatWithUser,
         updatedAt: Date.now(),
-        messages: [...currentChat.messages, userMsg, aiMsg],
+        messages: [...chatWithUser.messages, aiMsg],
       };
 
       await persistChat(nextChat);
-      setActiveChatId(nextChat.id);
+      syncHostWith({ activeChat: nextChat });
       setTimeout(() => chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 50);
 
       await runLlmForChat(nextChat, aiMsgId, activeCard);
     },
-    [input, activeCard, activeApi, activeChat, streamingMsgId, settings.userName, persistChat, runLlmForChat, showToast]
+    [input, activeCard, activeApi, activeChat, streamingMsgId, settings.userName, persistChat, runLlmForChat, showToast, syncHostWith]
   );
 
   const handleRegenerate = async (msgId: string) => {
@@ -498,6 +593,10 @@ export default function App() {
       showToast('当前未选择可用接口，请点击左下角齿轮配置大模型接口');
       return;
     }
+    syncHostWith({ activeChat });
+    const intercepted = await runGenerationInterceptors('regenerate');
+    if (intercepted) return;
+
     const nextChat: ChatSession = {
       ...activeChat,
       updatedAt: Date.now(),
@@ -508,6 +607,7 @@ export default function App() {
       }),
     };
     await persistChat(nextChat);
+    syncHostWith({ activeChat: nextChat });
     await runLlmForChat(nextChat, msgId, activeCard);
   };
 
@@ -529,6 +629,8 @@ export default function App() {
       }),
     };
     await persistChat(nextChat);
+    syncHostWith({ activeChat: nextChat });
+    await stEventSource.emit(ST_EVENT_TYPES.MESSAGE_EDITED, idx);
   };
 
   const handleDeleteMessage = async (msgId: string) => {
@@ -539,6 +641,8 @@ export default function App() {
       messages: activeChat.messages.filter((m) => m.id !== msgId),
     };
     await persistChat(nextChat);
+    syncHostWith({ activeChat: nextChat });
+    await stEventSource.emit(ST_EVENT_TYPES.MESSAGE_DELETED);
   };
 
   const handleSandboxAction = useCallback(
@@ -927,11 +1031,21 @@ export default function App() {
             >
               <Layers className="h-4 w-4" />
             </button>
+
+            <button
+              type="button"
+              onClick={() => setPluginsOpen(true)}
+              className="flex h-8 items-center gap-1.5 rounded-xl border border-[#D5D1C8] bg-transparent px-2.5 text-xs font-medium text-[#27272A] transition hover:bg-[#EFECE6]"
+              title="插件"
+            >
+              <Puzzle className="h-4 w-4" />
+              <span>插件</span>
+            </button>
           </div>
         </header>
 
         {/* 消息流 */}
-        <div className="relative z-10 flex-1 overflow-y-auto">
+        <div id="chat" className="relative z-10 flex-1 overflow-y-auto">
           {!activeCard ? (
             <div className="flex h-full flex-col items-center justify-center p-6 text-center">
               <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-[#E4E2DC] bg-white text-[#52525B]">
@@ -992,6 +1106,7 @@ export default function App() {
             <div className="tav-composer-shell mx-auto flex max-w-3xl items-end gap-2 p-2">
               <div className="tav-composer flex flex-1 items-end">
                 <textarea
+                  id="send_textarea"
                   rows={2}
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
@@ -1069,6 +1184,14 @@ export default function App() {
           onDeleteGlobalRegex={handleDeleteGlobalRegex}
           onUpdateLatestMvu={handleUpdateLatestMvu}
           onClose={() => setHubOpen(false)}
+        />
+      )}
+
+      {/* 右上角插件按钮触发的插件中心 */}
+      {pluginsOpen && (
+        <PluginsModal
+          hasActiveChat={Boolean(activeChat)}
+          onClose={() => setPluginsOpen(false)}
         />
       )}
 

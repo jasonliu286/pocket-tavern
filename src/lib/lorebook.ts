@@ -14,6 +14,7 @@ export interface LorebookScanResult {
   afterChar: string[];
   atDepth: DepthLoreItem[];
   activatedTitles: string[];
+  rawActivated?: LorebookEntry[];
 }
 
 function escapeRegExp(s: string): string {
@@ -103,7 +104,7 @@ export function scanLorebook(
   macroCtx: MacroContext
 ): LorebookScanResult {
   if (!entries || entries.length === 0) {
-    return { beforeChar: [], afterChar: [], atDepth: [], activatedTitles: [] };
+    return { beforeChar: [], afterChar: [], atDepth: [], activatedTitles: [], rawActivated: [] };
   }
 
   const activatedIndices = new Set<number>();
@@ -158,5 +159,5 @@ export function scanLorebook(
     }
   }
 
-  return { beforeChar, afterChar, atDepth, activatedTitles };
+  return { beforeChar, afterChar, atDepth, activatedTitles, rawActivated: activatedEntries };
 }

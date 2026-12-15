@@ -200,7 +200,10 @@ export function MessageBubble({
   };
 
   return (
-    <div className="group flex gap-3.5 px-4 py-5 sm:px-6">
+    <div
+      className={`mes group flex gap-3.5 px-4 py-5 sm:px-6 ${message.isHidden ? 'opacity-65' : ''}`}
+      {...({ mesid: String(messageIndex) } as Record<string, string>)}
+    >
       {/* 头像 */}
       <div className={`shrink-0 pt-0.5 ${isUser ? 'tav-user-avatar' : 'tav-avatar'}`}>
         {isUser ? (
@@ -232,6 +235,16 @@ export function MessageBubble({
               {isUser ? userName || '旅人' : card.name}
             </span>
             <span className="text-[11px] text-[#A1A1AA]">#{messageIndex}</span>
+            {message.isHidden && (
+              <span className="rounded bg-[#EAE6DD] px-1.5 py-0.5 text-[10px] text-[#71717A]">
+                已记忆隐藏
+              </span>
+            )}
+            {Boolean(message.extra?.bbs_omit) && (
+              <span className="rounded bg-amber-100/80 px-1.5 py-0.5 text-[10px] text-amber-800">
+                番外
+              </span>
+            )}
           </div>
         </div>
 
@@ -284,7 +297,7 @@ export function MessageBubble({
         ) : (
           <>
             <div
-              className={`w-full ${
+              className={`mes_text w-full ${
                 isUser
                   ? 'tav-user-bubble rounded-2xl border border-[#E8E5DD] bg-[#F2F0EA] px-4 py-3 text-[#18181B]'
                   : 'tav-bubble'

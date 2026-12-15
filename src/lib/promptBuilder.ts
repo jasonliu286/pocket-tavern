@@ -11,6 +11,14 @@ import { scanLorebook } from './lorebook';
 import { substituteMacros, type MacroContext } from './macros';
 import { applyRegexScripts } from './regexEngine';
 
+export interface ExtensionPromptInjection {
+  key: string;
+  content: string;
+  depth: number;
+  order?: number;
+  role: 'system' | 'user' | 'assistant';
+}
+
 export interface BuildPromptOptions {
   card: CharacterCard;
   messages: ChatMessage[];
@@ -21,6 +29,7 @@ export interface BuildPromptOptions {
   globalVariables: Record<string, unknown>;
   extraWorldbooks?: Worldbook[];
   globalRegexScripts?: RegexScript[];
+  extensionPrompts?: ExtensionPromptInjection[];
   contextLimitChars?: number;
 }
 
@@ -49,7 +58,8 @@ function trimHistoryToBudget(
     const isPinned =
       item.source?.startsWith('世界书(depth=0)') ||
       item.source?.startsWith('世界书(depth=1)') ||
-      item.source?.startsWith('预设注入(');
+      item.source?.startsWith('预设注入(') ||
+      item.source?.startsWith('插件(');
     if (usedChars + item.content.length <= maxChars || kept.length < 2 || isPinned) {
       kept.unshift(item);
       usedChars += item.content.length;
@@ -71,6 +81,7 @@ export function buildPromptMessages(opts: BuildPromptOptions): BuildPromptResult
     globalVariables,
     extraWorldbooks = [],
     globalRegexScripts = [],
+    extensionPrompts = [],
   } = opts;
   const effectiveMaxCtx = preset.sampling?.contextLimit || opts.contextLimitChars || 60000;
   const maxChars = Math.max(8000, effectiveMaxCtx * 1.5);
@@ -181,6 +192,18 @@ export function buildPromptMessages(opts: BuildPromptOptions): BuildPromptResult
       role: card.depth_prompt.role,
       content: substituteMacros(card.depth_prompt.prompt, macroCtx).trim(),
       source: '角色 Depth Prompt',
+    });
+  }
+
+  for (const ext of extensionPrompts) {
+    const content = substituteMacros(ext.content || '', macroCtx).trim();
+    if (!content) continue;
+    depthInjections.push({
+      depth: Math.max(0, ext.depth),
+      order: ext.order ?? 9000,
+      role: ext.role,
+      content,
+      source: `插件(${ext.key}, depth=${Math.max(0, ext.depth)})`,
     });
   }
 
