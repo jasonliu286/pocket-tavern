@@ -1,7 +1,6 @@
 import type {
   ApiProfile,
   AppSettings,
-  AppTheme,
   BackupBundle,
   CharacterCard,
   ChatSession,
@@ -13,68 +12,7 @@ import type {
 const DB_NAME = 'pocket_tavern_db';
 const DB_VERSION = 3;
 
-export const DEFAULT_API_PROFILES: ApiProfile[] = [
-  {
-    id: 'gemini-relay-openai',
-    name: 'Gemini 中转站 (OpenAI格式)',
-    kind: 'gemini-relay-openai',
-    baseUrl: 'https://your-relay.example.com/v1',
-    apiKey: '',
-    model: 'gemini-2.5-pro',
-    useProxy: true,
-    stream: true,
-    temperature: 0.85,
-    topP: 0.95,
-    maxTokens: 8192,
-    contextLimit: 60000,
-    geminiDisableSafety: true,
-  },
-  {
-    id: 'gemini-native',
-    name: 'Gemini 中转站 (原生格式)',
-    kind: 'gemini-native',
-    baseUrl: 'https://your-relay.example.com',
-    apiKey: '',
-    model: 'gemini-2.5-pro',
-    useProxy: true,
-    stream: true,
-    temperature: 0.85,
-    topP: 0.95,
-    maxTokens: 8192,
-    contextLimit: 60000,
-    geminiDisableSafety: true,
-  },
-  {
-    id: 'deepseek-official',
-    name: 'DeepSeek 官方接口',
-    kind: 'deepseek-official',
-    baseUrl: 'https://api.deepseek.com/v1',
-    apiKey: '',
-    model: 'deepseek-chat',
-    useProxy: true,
-    stream: true,
-    temperature: 1.0,
-    topP: 0.95,
-    maxTokens: 8192,
-    contextLimit: 60000,
-    geminiDisableSafety: false,
-  },
-  {
-    id: 'openai-relay',
-    name: '通用中转站 (OpenAI格式)',
-    kind: 'openai-relay',
-    baseUrl: 'https://your-relay.example.com/v1',
-    apiKey: '',
-    model: 'claude-3-7-sonnet-20250219',
-    useProxy: true,
-    stream: true,
-    temperature: 0.85,
-    topP: 0.95,
-    maxTokens: 8192,
-    contextLimit: 60000,
-    geminiDisableSafety: false,
-  },
-];
+export const DEFAULT_API_PROFILES: ApiProfile[] = [];
 
 export const DEFAULT_PRESETS: PresetProfile[] = [
   {
@@ -99,8 +37,8 @@ export function createDefaultSettings(): AppSettings {
     userName: '旅人',
     userPersona: '',
     proxyAccessPassword: '',
-    activeApiId: DEFAULT_API_PROFILES[0].id,
-    apiProfiles: DEFAULT_API_PROFILES.map((p) => ({ ...p })),
+    activeApiId: '',
+    apiProfiles: [],
     activePresetId: DEFAULT_PRESETS[0].id,
     presets: DEFAULT_PRESETS.map((p) => ({ ...p })),
     globalVariables: {},
@@ -222,19 +160,6 @@ export async function deleteGlobalRegexScript(id: string): Promise<void> {
   await withStore('regexScripts', 'readwrite', (s) => s.delete(id));
 }
 
-export async function getAllThemes(): Promise<AppTheme[]> {
-  const list = await withStore<AppTheme[]>('themes', 'readonly', (s) => s.getAll());
-  return (list || []).sort((a, b) => b.importedAt - a.importedAt);
-}
-
-export async function saveTheme(theme: AppTheme): Promise<void> {
-  await withStore('themes', 'readwrite', (s) => s.put(theme));
-}
-
-export async function deleteTheme(id: string): Promise<void> {
-  await withStore('themes', 'readwrite', (s) => s.delete(id));
-}
-
 export async function loadSettings(): Promise<AppSettings> {
   const row = await withStore<{ key: string; value: AppSettings } | undefined>(
     'kv',
@@ -246,7 +171,7 @@ export async function loadSettings(): Promise<AppSettings> {
   return {
     ...defaults,
     ...row.value,
-    apiProfiles: row.value.apiProfiles?.length ? row.value.apiProfiles : defaults.apiProfiles,
+    apiProfiles: Array.isArray(row.value.apiProfiles) ? row.value.apiProfiles : [],
     presets: row.value.presets?.length ? row.value.presets : defaults.presets,
   };
 }
@@ -256,12 +181,11 @@ export async function saveSettings(settings: AppSettings): Promise<void> {
 }
 
 export async function exportFullBackup(): Promise<BackupBundle> {
-  const [cards, chats, worldbooks, regexScripts, themes, settings] = await Promise.all([
+  const [cards, chats, worldbooks, regexScripts, settings] = await Promise.all([
     getAllCards(),
     getAllChats(),
     getAllWorldbooks(),
     getAllGlobalRegexScripts(),
-    getAllThemes(),
     loadSettings(),
   ]);
   return {
@@ -272,7 +196,6 @@ export async function exportFullBackup(): Promise<BackupBundle> {
     chats,
     worldbooks,
     regexScripts,
-    themes,
     settings,
   };
 }
@@ -285,12 +208,11 @@ export async function importFullBackup(
     throw new Error('备份文件格式不正确，无法导入');
   }
   const db = await openDb();
-  const tx = db.transaction(['cards', 'chats', 'worldbooks', 'regexScripts', 'themes', 'kv'], 'readwrite');
+  const tx = db.transaction(['cards', 'chats', 'worldbooks', 'regexScripts', 'kv'], 'readwrite');
   const cardStore = tx.objectStore('cards');
   const chatStore = tx.objectStore('chats');
   const wbStore = tx.objectStore('worldbooks');
   const rxStore = tx.objectStore('regexScripts');
-  const thStore = tx.objectStore('themes');
   const kvStore = tx.objectStore('kv');
 
   if (mode === 'replace') {
@@ -298,7 +220,6 @@ export async function importFullBackup(
     chatStore.clear();
     wbStore.clear();
     rxStore.clear();
-    thStore.clear();
   }
 
   for (const card of bundle.cards) {
@@ -312,9 +233,6 @@ export async function importFullBackup(
   }
   for (const rx of bundle.regexScripts || []) {
     rxStore.put(rx);
-  }
-  for (const th of bundle.themes || []) {
-    thStore.put(th);
   }
   if (bundle.settings) {
     kvStore.put({ key: 'settings', value: bundle.settings });

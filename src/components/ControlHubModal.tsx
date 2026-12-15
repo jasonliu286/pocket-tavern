@@ -11,7 +11,6 @@ import {
   FileText,
   FileUp,
   Layers,
-  Palette,
   Plus,
   Search,
   Square,
@@ -21,7 +20,6 @@ import {
 } from 'lucide-react';
 import type {
   AppSettings,
-  AppTheme,
   CharacterCard,
   ChatMessage,
   LorebookEntry,
@@ -35,39 +33,15 @@ import {
   parseSillyTavernPreset,
   parseWorldbookFile,
 } from '../lib/resourceImporter';
-import { parseThemeArchive } from '../lib/themeParser';
 import { exportCardAsJsonBlob } from '../lib/pngParser';
 import { getLatestMvuData } from '../lib/mvuEngine';
 
-export interface BuiltInThemeMeta {
-  id: string;
-  name: string;
-  url: string;
-  subtitle: string;
-}
-
-export const BUILT_IN_THEMES: BuiltInThemeMeta[] = [
-  {
-    id: 'builtin-cuidai',
-    name: '翠黛',
-    url: '/thm/翠黛.thm',
-    subtitle: '青绿气泡 · 头像背景 · 经典雅致',
-  },
-  {
-    id: 'builtin-jijianboqiao',
-    name: '极简薄巧',
-    url: '/thm/极简薄巧.thm',
-    subtitle: '薄荷宣纸 · 宋体排版 · 通透阅读',
-  },
-];
-
-type HubView = 'menu' | 'presets' | 'worldbooks' | 'regex' | 'themes' | 'card-tools';
+type HubView = 'menu' | 'presets' | 'worldbooks' | 'regex' | 'card-tools';
 
 interface ControlHubModalProps {
   settings: AppSettings;
   worldbooks: Worldbook[];
   globalRegexScripts: RegexScript[];
-  themes: AppTheme[];
   activeCard: CharacterCard | null;
   messages: ChatMessage[];
   attachedWorldbookIds: string[];
@@ -81,8 +55,6 @@ interface ControlHubModalProps {
   onSaveGlobalRegexBatch: (scripts: RegexScript[]) => Promise<void>;
   onToggleGlobalRegex: (id: string) => Promise<void>;
   onDeleteGlobalRegex: (id: string) => Promise<void>;
-  onSaveTheme: (theme: AppTheme) => Promise<void>;
-  onDeleteTheme: (id: string) => Promise<void>;
   onUpdateLatestMvu: (nextStatData: Record<string, unknown>) => Promise<void>;
   onClose: () => void;
 }
@@ -119,7 +91,6 @@ export function ControlHubModal({
   settings,
   worldbooks,
   globalRegexScripts,
-  themes,
   activeCard,
   messages,
   attachedWorldbookIds,
@@ -133,8 +104,6 @@ export function ControlHubModal({
   onSaveGlobalRegexBatch,
   onToggleGlobalRegex,
   onDeleteGlobalRegex,
-  onSaveTheme,
-  onDeleteTheme,
   onUpdateLatestMvu,
   onClose,
 }: ControlHubModalProps) {
@@ -149,7 +118,6 @@ export function ControlHubModal({
   const [editingLoreId, setEditingLoreId] = useState<string | null>(null);
   const [loreDraft, setLoreDraft] = useState<LoreDraft | null>(null);
   const [cardSubTab, setCardSubTab] = useState<'info' | 'mvu' | 'prompt'>('mvu');
-  const [loadingThemeId, setLoadingThemeId] = useState<string | null>(null);
 
   const latestMvu = getLatestMvuData(messages);
   const [mvuDraft, setMvuDraft] = useState(() =>
@@ -159,12 +127,9 @@ export function ControlHubModal({
   const presetInputRef = useRef<HTMLInputElement>(null);
   const wbInputRef = useRef<HTMLInputElement>(null);
   const rxInputRef = useRef<HTMLInputElement>(null);
-  const thmInputRef = useRef<HTMLInputElement>(null);
 
   const activePreset =
     settings.presets.find((p) => p.id === settings.activePresetId) || settings.presets[0];
-  const activeTheme = themes.find((t) => t.id === settings.activeThemeId) || null;
-  const builtInActiveMeta = BUILT_IN_THEMES.find((b) => b.id === settings.activeThemeId);
 
   const attachedWorldbooks = worldbooks.filter((w) => attachedWorldbookIds.includes(w.id));
   const cardLoreEntries = activeCard?.character_book?.entries || [];
@@ -182,7 +147,6 @@ export function ControlHubModal({
   const regexSummary = activeCard
     ? `${activeCard.name}'s Regex (${cardRegexScripts.length + presetRegexScripts.length + globalRegexScripts.length})`
     : `全局 ${globalRegexScripts.length} 条`;
-  const themeSummary = activeTheme?.name || builtInActiveMeta?.name || '默认极简';
 
   const openSubView = (next: HubView) => {
     setSearch('');
@@ -458,45 +422,6 @@ export function ControlHubModal({
     });
   };
 
-  // ===== 主题处理 =====
-  const handleImportTheme = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    for (const file of Array.from(files)) {
-      try {
-        const theme = await parseThemeArchive(file, file.name);
-        await onSaveTheme(theme);
-        await onUpdateSettings({ ...settings, activeThemeId: theme.id });
-        setStatusMsg(`已导入并启用主题「${theme.name}」`);
-      } catch (err) {
-        setStatusMsg(err instanceof Error ? err.message : `导入主题 ${file.name} 失败`);
-      }
-    }
-  };
-
-  const handleSelectBuiltInTheme = async (meta: BuiltInThemeMeta) => {
-    const existing = themes.find((t) => t.id === meta.id);
-    if (existing) {
-      await onUpdateSettings({ ...settings, activeThemeId: existing.id });
-      setStatusMsg(`已切换主题「${meta.name}」`);
-      return;
-    }
-    setLoadingThemeId(meta.id);
-    try {
-      const res = await fetch(encodeURI(meta.url));
-      if (!res.ok) throw new Error(`加载内置主题失败 (${res.status})`);
-      const blob = await res.blob();
-      const parsed = await parseThemeArchive(blob, meta.name, meta.id);
-      parsed.isBuiltIn = true;
-      await onSaveTheme(parsed);
-      await onUpdateSettings({ ...settings, activeThemeId: parsed.id });
-      setStatusMsg(`已加载并应用主题「${meta.name}」`);
-    } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : '加载主题失败');
-    } finally {
-      setLoadingThemeId(null);
-    }
-  };
-
   const handleSaveMvu = async () => {
     try {
       const parsed = JSON.parse(mvuDraft);
@@ -525,11 +450,10 @@ export function ControlHubModal({
   const q = search.trim().toLowerCase();
 
   const viewTitle: Record<HubView, string> = {
-    menu: '配置与外观',
+    menu: '配置与管理',
     presets: '预设',
     worldbooks: '世界书',
     regex: '正则',
-    themes: '主题',
     'card-tools': `${activeCard?.name || '角色卡'} · 设定与变量`,
   };
 
@@ -538,14 +462,13 @@ export function ControlHubModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-3 backdrop-blur-[2px]"
       onClick={onClose}
     >
+      {/* 所有视图统一固定尺寸，切换时不跳动 */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`flex max-h-[90vh] w-full flex-col overflow-hidden rounded-2xl border border-[#E4E2DC] bg-white text-[#18181B] shadow-xl transition-all ${
-          view === 'menu' ? 'max-w-sm' : 'max-w-3xl'
-        }`}
+        className="flex h-[78vh] max-h-[680px] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#E4E2DC] bg-white text-[#18181B] shadow-xl"
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-[#ECEAE4] px-4 py-3">
+        <div className="flex shrink-0 items-center justify-between border-b border-[#ECEAE4] px-4 py-3">
           <div className="flex items-center gap-2">
             {view !== 'menu' ? (
               <button
@@ -570,19 +493,18 @@ export function ControlHubModal({
         </div>
 
         {statusMsg && (
-          <div className="border-b border-[#ECEAE4] bg-[#FAF9F6] px-4 py-2 text-xs text-[#3F3F46]">
+          <div className="shrink-0 border-b border-[#ECEAE4] bg-[#FAF9F6] px-4 py-2 text-xs text-[#3F3F46]">
             {statusMsg}
           </div>
         )}
 
-        {/* ===== 根菜单视图：极简四行列表（高还原第二张参考图） ===== */}
+        {/* ===== 根菜单视图：极简列表（无主题） ===== */}
         {view === 'menu' && (
-          <div className="divide-y divide-[#EFECE6] bg-[#FAF9F6]/50">
+          <div className="flex-1 divide-y divide-[#EFECE6] overflow-y-auto bg-[#FAF9F6]/40">
             {[
               { id: 'presets' as const, label: '预设', value: presetSummary },
               { id: 'worldbooks' as const, label: '世界书', value: worldbookSummary },
               { id: 'regex' as const, label: '正则', value: regexSummary },
-              { id: 'themes' as const, label: '主题', value: themeSummary },
             ].map((row) => (
               <button
                 key={row.id}
@@ -602,9 +524,9 @@ export function ControlHubModal({
               <button
                 type="button"
                 onClick={() => openSubView('card-tools')}
-                className="flex w-full items-center justify-between gap-4 bg-[#FAF9F6] px-5 py-3.5 text-left transition hover:bg-[#F3F2EE]"
+                className="flex w-full items-center justify-between gap-4 bg-white px-5 py-4 text-left transition hover:bg-[#FAF9F6] active:bg-[#F3F2EE]"
               >
-                <span className="shrink-0 text-[13px] font-medium text-[#52525B]">
+                <span className="shrink-0 text-[14px] font-medium text-[#52525B]">
                   角色设定 · MVU变量 · Prompt
                 </span>
                 <div className="flex min-w-0 items-center gap-1.5 text-[#71717A]">
@@ -625,7 +547,7 @@ export function ControlHubModal({
                 onChange={(e) =>
                   onUpdateSettings({ ...settings, activePresetId: e.target.value })
                 }
-                className="min-w-[190px] flex-1 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 py-2 text-sm text-[#18181B] focus:border-[#18181B] focus:outline-none"
+                className="min-w-[190px] flex-1 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 py-2 text-sm text-[#18181B] focus:border-[#78716C] focus:outline-none"
               >
                 {settings.presets.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -638,7 +560,7 @@ export function ControlHubModal({
               <button
                 type="button"
                 onClick={() => presetInputRef.current?.click()}
-                className="flex items-center gap-1.5 rounded-xl bg-[#18181B] px-3.5 py-2 font-medium text-white hover:bg-[#27272A]"
+                className="flex items-center gap-1.5 rounded-xl border border-[#D5D1C8] bg-transparent px-3.5 py-2 font-medium text-[#27272A] transition hover:bg-[#EFECE6]"
               >
                 <FileUp className="h-3.5 w-3.5" /> 导入预设 (.json)
               </button>
@@ -658,7 +580,7 @@ export function ControlHubModal({
                 <button
                   type="button"
                   onClick={handleApplyPresetSampling}
-                  className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 py-2 text-[#18181B] hover:bg-[#EFECE6]"
+                  className="rounded-xl border border-[#E2DFD7] bg-transparent px-3 py-2 text-[#27272A] hover:bg-[#EFECE6]"
                 >
                   同步采样参数
                 </button>
@@ -668,7 +590,7 @@ export function ControlHubModal({
                 <button
                   type="button"
                   onClick={deleteActivePreset}
-                  className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-2 text-[#71717A] hover:border-rose-300 hover:text-rose-600"
+                  className="rounded-xl border border-[#E2DFD7] bg-transparent p-2 text-[#71717A] hover:border-rose-300 hover:text-rose-600"
                   title="删除当前预设"
                 >
                   <Trash2 className="h-4 w-4" />
@@ -685,7 +607,7 @@ export function ControlHubModal({
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="搜索预设条目名称或内容..."
-                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] py-2 pr-3 pl-9 text-xs text-[#18181B] focus:border-[#18181B] focus:outline-none"
+                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] py-2 pr-3 pl-9 text-xs text-[#18181B] focus:border-[#78716C] focus:outline-none"
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -734,7 +656,7 @@ export function ControlHubModal({
                               type="checkbox"
                               checked={item.enabled}
                               onChange={() => togglePresetPrompt(item.identifier)}
-                              className="h-4 w-4 shrink-0 cursor-pointer accent-[#18181B]"
+                              className="h-4 w-4 shrink-0 cursor-pointer accent-[#78716C]"
                             />
                           </div>
                           {isExpanded && !item.marker && (
@@ -745,7 +667,7 @@ export function ControlHubModal({
                                 onChange={(e) =>
                                   updatePresetPromptContent(item.identifier, e.target.value)
                                 }
-                                className="w-full rounded-lg border border-[#E2DFD7] bg-white p-2 font-mono text-[11px] text-[#18181B] focus:border-[#18181B] focus:outline-none"
+                                className="w-full rounded-lg border border-[#E2DFD7] bg-white p-2 font-mono text-[11px] text-[#18181B] focus:border-[#78716C] focus:outline-none"
                               />
                             </div>
                           )}
@@ -795,7 +717,7 @@ export function ControlHubModal({
           </div>
         )}
 
-        {/* ===== 子视图：世界书（支持每条点击修改按钮 + 新增 + 挂载合集勾选） ===== */}
+        {/* ===== 子视图：世界书 ===== */}
         {view === 'worldbooks' && (
           <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -803,7 +725,7 @@ export function ControlHubModal({
                 <button
                   type="button"
                   onClick={() => wbInputRef.current?.click()}
-                  className="flex items-center gap-1.5 rounded-xl bg-[#18181B] px-3.5 py-2 font-medium text-white hover:bg-[#27272A]"
+                  className="flex items-center gap-1.5 rounded-xl border border-[#D5D1C8] bg-transparent px-3.5 py-2 font-medium text-[#27272A] hover:bg-[#EFECE6]"
                 >
                   <FileUp className="h-3.5 w-3.5" /> 导入世界书 (.json)
                 </button>
@@ -822,7 +744,7 @@ export function ControlHubModal({
                   <button
                     type="button"
                     onClick={handleExtractCardWorldbook}
-                    className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 py-2 text-[#18181B] hover:bg-[#EFECE6]"
+                    className="rounded-xl border border-[#E2DFD7] bg-transparent px-3 py-2 text-[#27272A] hover:bg-[#EFECE6]"
                   >
                     存本卡世界书到公共库
                   </button>
@@ -843,7 +765,7 @@ export function ControlHubModal({
                         key={wb.id}
                         className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 transition ${
                           attached
-                            ? 'border-[#18181B] bg-[#18181B] text-white'
+                            ? 'border-[#C9C4B9] bg-[#EAE6DD] text-[#18181B]'
                             : 'border-[#E2DFD7] bg-white text-[#52525B]'
                         }`}
                       >
@@ -851,7 +773,7 @@ export function ControlHubModal({
                           type="checkbox"
                           checked={attached}
                           onChange={() => onToggleAttachWorldbook(wb.id)}
-                          className="h-3.5 w-3.5 cursor-pointer accent-white"
+                          className="h-3.5 w-3.5 cursor-pointer accent-[#78716C]"
                         />
                         <button
                           type="button"
@@ -866,7 +788,7 @@ export function ControlHubModal({
                         <button
                           type="button"
                           onClick={() => onDeleteWorldbook(wb.id)}
-                          className={`ml-1 ${attached ? 'text-white/70 hover:text-white' : 'text-[#A1A1AA] hover:text-rose-600'}`}
+                          className="ml-1 text-[#A1A1AA] hover:text-rose-600"
                           title="删除这本世界书"
                         >
                           <Trash2 className="h-3 w-3" />
@@ -887,10 +809,10 @@ export function ControlHubModal({
                     setActiveCollectionId('card');
                     setEditingLoreId(null);
                   }}
-                  className={`rounded-lg px-3 py-1.5 font-medium transition ${
+                  className={`rounded-lg border px-3 py-1.5 font-medium transition ${
                     activeCollectionId === 'card'
-                      ? 'bg-[#18181B] text-white'
-                      : 'border border-[#E4E2DC] bg-[#FAF9F6] text-[#52525B] hover:text-[#18181B]'
+                      ? 'border-[#C9C4B9] bg-[#EAE6DD] text-[#18181B]'
+                      : 'border-[#E4E2DC] bg-transparent text-[#52525B] hover:bg-[#F3F2EE]'
                   }`}
                 >
                   本卡合集：{activeCard.name} ({cardLoreEntries.filter((e) => e.enabled).length}/
@@ -905,10 +827,10 @@ export function ControlHubModal({
                     setActiveCollectionId(wb.id);
                     setEditingLoreId(null);
                   }}
-                  className={`rounded-lg px-3 py-1.5 font-medium transition ${
+                  className={`rounded-lg border px-3 py-1.5 font-medium transition ${
                     activeCollectionId === wb.id
-                      ? 'bg-[#18181B] text-white'
-                      : 'border border-[#E4E2DC] bg-[#FAF9F6] text-[#52525B] hover:text-[#18181B]'
+                      ? 'border-[#C9C4B9] bg-[#EAE6DD] text-[#18181B]'
+                      : 'border-[#E4E2DC] bg-transparent text-[#52525B] hover:bg-[#F3F2EE]'
                   }`}
                 >
                   {wb.name} ({wb.entries.filter((e) => e.enabled).length}/{wb.entries.length})
@@ -926,36 +848,36 @@ export function ControlHubModal({
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
                       placeholder="搜索条目名称、关键词或内容..."
-                      className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] py-2 pr-3 pl-9 text-xs text-[#18181B] focus:border-[#18181B] focus:outline-none"
+                      className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] py-2 pr-3 pl-9 text-xs text-[#18181B] focus:border-[#78716C] focus:outline-none"
                     />
                   </div>
-                  <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#E4E2DC] bg-[#FAF9F6] px-2.5 py-2 text-[11px] text-[#3F3F46]">
+                  <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#E4E2DC] bg-transparent px-2.5 py-2 text-[11px] text-[#3F3F46]">
                     <input
                       type="checkbox"
                       checked={onlyEnabledLore}
                       onChange={(e) => setOnlyEnabledLore(e.target.checked)}
-                      className="h-3.5 w-3.5 accent-[#18181B]"
+                      className="h-3.5 w-3.5 accent-[#78716C]"
                     />
                     仅看已启用
                   </label>
                   <button
                     type="button"
                     onClick={handleAddLoreEntry}
-                    className="flex items-center gap-1 rounded-lg border border-[#E2DFD7] bg-white px-2.5 py-2 text-[11px] font-medium text-[#18181B] hover:bg-[#F3F2EE]"
+                    className="flex items-center gap-1 rounded-lg border border-[#D5D1C8] bg-transparent px-2.5 py-2 text-[11px] font-medium text-[#27272A] hover:bg-[#EFECE6]"
                   >
                     <Plus className="h-3.5 w-3.5" /> 新增
                   </button>
                   <button
                     type="button"
                     onClick={() => setAllCurrentLore(true)}
-                    className="flex items-center gap-1 rounded-lg border border-[#E4E2DC] bg-[#FAF9F6] px-2.5 py-2 text-[11px] text-[#3F3F46] hover:bg-[#EFECE6]"
+                    className="flex items-center gap-1 rounded-lg border border-[#E4E2DC] bg-transparent px-2.5 py-2 text-[11px] text-[#3F3F46] hover:bg-[#EFECE6]"
                   >
                     <CheckSquare className="h-3.5 w-3.5" /> 全选
                   </button>
                   <button
                     type="button"
                     onClick={() => setAllCurrentLore(false)}
-                    className="flex items-center gap-1 rounded-lg border border-[#E4E2DC] bg-[#FAF9F6] px-2.5 py-2 text-[11px] text-[#3F3F46] hover:bg-[#EFECE6]"
+                    className="flex items-center gap-1 rounded-lg border border-[#E4E2DC] bg-transparent px-2.5 py-2 text-[11px] text-[#3F3F46] hover:bg-[#EFECE6]"
                   >
                     <Square className="h-3.5 w-3.5" /> 全不选
                   </button>
@@ -989,7 +911,7 @@ export function ControlHubModal({
                                 {entry.comment || `条目 #${entry.id}`}
                               </span>
                               {entry.constant && (
-                                <span className="rounded bg-[#18181B]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#18181B]">
+                                <span className="rounded bg-[#E6E2D8] px-1.5 py-0.5 text-[10px] font-medium text-[#3F3F46]">
                                   常驻
                                 </span>
                               )}
@@ -1001,7 +923,6 @@ export function ControlHubModal({
                               )}
                             </div>
 
-                            {/* 右侧操作：修改按钮 + 启用复选框 */}
                             <div className="flex shrink-0 items-center gap-2">
                               <button
                                 type="button"
@@ -1010,8 +931,8 @@ export function ControlHubModal({
                                 }
                                 className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition ${
                                   isEditingThis
-                                    ? 'border-[#18181B] bg-[#18181B] text-white'
-                                    : 'border-[#E2DFD7] bg-white text-[#52525B] hover:border-[#18181B] hover:text-[#18181B]'
+                                    ? 'border-[#C9C4B9] bg-[#EAE6DD] text-[#18181B]'
+                                    : 'border-[#E2DFD7] bg-transparent text-[#52525B] hover:bg-[#EFECE6] hover:text-[#18181B]'
                                 }`}
                                 title="修改此条目"
                               >
@@ -1022,7 +943,7 @@ export function ControlHubModal({
                                 type="checkbox"
                                 checked={entry.enabled}
                                 onChange={() => toggleLoreEntry(entry.id)}
-                                className="h-4 w-4 cursor-pointer accent-[#18181B]"
+                                className="h-4 w-4 cursor-pointer accent-[#78716C]"
                               />
                             </div>
                           </div>
@@ -1044,7 +965,7 @@ export function ControlHubModal({
                                     onChange={(e) =>
                                       setLoreDraft({ ...loreDraft, comment: e.target.value })
                                     }
-                                    className="w-full rounded-lg border border-[#E2DFD7] bg-white px-2.5 py-1.5 text-xs text-[#18181B] focus:border-[#18181B] focus:outline-none"
+                                    className="w-full rounded-lg border border-[#E2DFD7] bg-white px-2.5 py-1.5 text-xs text-[#18181B] focus:border-[#78716C] focus:outline-none"
                                   />
                                 </div>
                                 <div>
@@ -1058,7 +979,7 @@ export function ControlHubModal({
                                       setLoreDraft({ ...loreDraft, keysText: e.target.value })
                                     }
                                     placeholder="关键词1, 关键词2"
-                                    className="w-full rounded-lg border border-[#E2DFD7] bg-white px-2.5 py-1.5 text-xs text-[#18181B] focus:border-[#18181B] focus:outline-none"
+                                    className="w-full rounded-lg border border-[#E2DFD7] bg-white px-2.5 py-1.5 text-xs text-[#18181B] focus:border-[#78716C] focus:outline-none"
                                   />
                                 </div>
                               </div>
@@ -1116,7 +1037,7 @@ export function ControlHubModal({
                                     onChange={(e) =>
                                       setLoreDraft({ ...loreDraft, constant: e.target.checked })
                                     }
-                                    className="h-4 w-4 accent-[#18181B]"
+                                    className="h-4 w-4 accent-[#78716C]"
                                   />
                                   <span>常驻激活</span>
                                 </label>
@@ -1132,7 +1053,7 @@ export function ControlHubModal({
                                   onChange={(e) =>
                                     setLoreDraft({ ...loreDraft, content: e.target.value })
                                   }
-                                  className="w-full rounded-lg border border-[#E2DFD7] bg-white p-2.5 text-xs leading-relaxed text-[#18181B] focus:border-[#18181B] focus:outline-none"
+                                  className="w-full rounded-lg border border-[#E2DFD7] bg-white p-2.5 text-xs leading-relaxed text-[#18181B] focus:border-[#78716C] focus:outline-none"
                                 />
                               </div>
 
@@ -1151,14 +1072,14 @@ export function ControlHubModal({
                                       setEditingLoreId(null);
                                       setLoreDraft(null);
                                     }}
-                                    className="rounded-lg border border-[#E2DFD7] bg-white px-3 py-1.5 text-xs text-[#52525B] hover:bg-[#F3F2EE]"
+                                    className="rounded-lg border border-[#E2DFD7] bg-transparent px-3 py-1.5 text-xs text-[#52525B] hover:bg-[#F3F2EE]"
                                   >
                                     取消
                                   </button>
                                   <button
                                     type="button"
                                     onClick={saveEditLoreEntry}
-                                    className="flex items-center gap-1 rounded-lg bg-[#18181B] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#27272A]"
+                                    className="flex items-center gap-1 rounded-lg border border-[#D5D1C8] bg-transparent px-3.5 py-1.5 text-xs font-medium text-[#18181B] hover:bg-[#EFECE6]"
                                   >
                                     <Check className="h-3.5 w-3.5" /> 保存修改
                                   </button>
@@ -1182,7 +1103,7 @@ export function ControlHubModal({
               <button
                 type="button"
                 onClick={() => rxInputRef.current?.click()}
-                className="flex items-center gap-1.5 rounded-xl bg-[#18181B] px-3.5 py-2 font-medium text-white hover:bg-[#27272A]"
+                className="flex items-center gap-1.5 rounded-xl border border-[#D5D1C8] bg-transparent px-3.5 py-2 font-medium text-[#27272A] hover:bg-[#EFECE6]"
               >
                 <FileUp className="h-3.5 w-3.5" /> 导入全局正则 (.json)
               </button>
@@ -1251,143 +1172,10 @@ export function ControlHubModal({
           </div>
         )}
 
-        {/* ===== 子视图：主题 ===== */}
-        {view === 'themes' && (
-          <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs sm:p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => thmInputRef.current?.click()}
-                className="flex items-center gap-1.5 rounded-xl bg-[#18181B] px-3.5 py-2 font-medium text-white hover:bg-[#27272A]"
-              >
-                <FileUp className="h-3.5 w-3.5" /> 导入主题包 (.thm)
-              </button>
-              <input
-                ref={thmInputRef}
-                type="file"
-                accept=".thm,.zip"
-                multiple
-                onChange={(e) => {
-                  handleImportTheme(e.target.files);
-                  e.target.value = '';
-                }}
-                className="hidden"
-              />
-              <span className="text-[11px] text-[#71717A]">
-                支持 Tavo 主题格式（tavo_theme_v1）
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div
-                onClick={() => onUpdateSettings({ ...settings, activeThemeId: '' })}
-                className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition ${
-                  !settings.activeThemeId
-                    ? 'border-[#18181B] bg-[#FAF9F6]'
-                    : 'border-[#E6E4DE] bg-white hover:bg-[#FAF9F6]'
-                }`}
-              >
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-[#E2DFD7] bg-[#FAF9F6]">
-                  <Palette className="h-5 w-5 text-[#18181B]" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="font-semibold text-[#18181B]">默认极简</div>
-                  <div className="text-[11px] text-[#71717A]">暖白纸面 · 炭黑阅读排版</div>
-                </div>
-                {!settings.activeThemeId && <Check className="h-4 w-4 text-[#18181B]" />}
-              </div>
-
-              {BUILT_IN_THEMES.map((meta) => {
-                const cached = themes.find((t) => t.id === meta.id);
-                const selected = settings.activeThemeId === meta.id;
-                const isLoading = loadingThemeId === meta.id;
-                return (
-                  <div
-                    key={meta.id}
-                    onClick={() => !isLoading && handleSelectBuiltInTheme(meta)}
-                    className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition ${
-                      selected
-                        ? 'border-[#18181B] bg-[#FAF9F6]'
-                        : 'border-[#E6E4DE] bg-white hover:bg-[#FAF9F6]'
-                    }`}
-                  >
-                    {cached?.coverDataUrl ? (
-                      <img
-                        src={cached.coverDataUrl}
-                        alt={meta.name}
-                        className="h-12 w-12 shrink-0 rounded-lg border border-[#E2DFD7] object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-[#E2DFD7] bg-[#EFECE6] text-sm font-bold text-[#18181B]">
-                        {meta.name.slice(0, 1)}
-                      </div>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-semibold text-[#18181B]">{meta.name}</span>
-                        <span className="rounded bg-[#EFECE6] px-1.5 py-0.5 text-[10px] text-[#52525B]">
-                          内置
-                        </span>
-                      </div>
-                      <div className="truncate text-[11px] text-[#71717A]">
-                        {isLoading ? '正在加载主题资源...' : meta.subtitle}
-                      </div>
-                    </div>
-                    {selected && <Check className="h-4 w-4 shrink-0 text-[#18181B]" />}
-                  </div>
-                );
-              })}
-
-              {themes
-                .filter((t) => !t.isBuiltIn)
-                .map((th) => {
-                  const selected = settings.activeThemeId === th.id;
-                  return (
-                    <div
-                      key={th.id}
-                      onClick={() => onUpdateSettings({ ...settings, activeThemeId: th.id })}
-                      className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition ${
-                        selected
-                          ? 'border-[#18181B] bg-[#FAF9F6]'
-                          : 'border-[#E6E4DE] bg-white hover:bg-[#FAF9F6]'
-                      }`}
-                    >
-                      {th.coverDataUrl ? (
-                        <img
-                          src={th.coverDataUrl}
-                          alt={th.name}
-                          className="h-12 w-12 shrink-0 rounded-lg border border-[#E2DFD7] object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-[#EFECE6] text-sm font-bold text-[#18181B]">
-                          {th.name.slice(0, 1)}
-                        </div>
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate font-semibold text-[#18181B]">{th.name}</div>
-                        <div className="text-[11px] text-[#71717A]">已导入主题</div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeleteTheme(th.id);
-                        }}
-                        className="rounded p-1 text-[#A1A1AA] hover:text-rose-600"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  );
-                })}
-            </div>
-          </div>
-        )}
-
         {/* ===== 子视图：角色设定 · MVU 变量 · Prompt 预览 ===== */}
         {view === 'card-tools' && activeCard && (
           <div className="flex flex-1 flex-col overflow-hidden text-xs">
-            <div className="flex items-center justify-between border-b border-[#ECEAE4] bg-[#FAF9F6] px-4">
+            <div className="flex shrink-0 items-center justify-between border-b border-[#ECEAE4] bg-[#FAF9F6] px-4">
               <div className="flex">
                 {[
                   { id: 'mvu' as const, label: 'MVU 变量', icon: Database },
@@ -1402,7 +1190,7 @@ export function ControlHubModal({
                       onClick={() => setCardSubTab(t.id)}
                       className={`flex items-center gap-1.5 border-b-2 px-3.5 py-2.5 font-medium ${
                         cardSubTab === t.id
-                          ? 'border-[#18181B] text-[#18181B]'
+                          ? 'border-[#78716C] text-[#18181B]'
                           : 'border-transparent text-[#71717A] hover:text-[#18181B]'
                       }`}
                     >
@@ -1415,7 +1203,7 @@ export function ControlHubModal({
               <button
                 type="button"
                 onClick={handleExportCard}
-                className="flex items-center gap-1 rounded-lg border border-[#E2DFD7] bg-white px-2.5 py-1 text-[11px] text-[#3F3F46] hover:bg-[#F3F2EE]"
+                className="flex items-center gap-1 rounded-lg border border-[#E2DFD7] bg-transparent px-2.5 py-1 text-[11px] text-[#3F3F46] hover:bg-[#EFECE6]"
               >
                 <Download className="h-3 w-3" /> 导出卡JSON
               </button>
@@ -1431,7 +1219,7 @@ export function ControlHubModal({
                     <button
                       type="button"
                       onClick={handleSaveMvu}
-                      className="rounded-lg bg-[#18181B] px-3 py-1.5 font-medium text-white hover:bg-[#27272A]"
+                      className="rounded-lg border border-[#D5D1C8] bg-transparent px-3 py-1.5 font-medium text-[#18181B] hover:bg-[#EFECE6]"
                     >
                       应用修改
                     </button>
@@ -1440,7 +1228,7 @@ export function ControlHubModal({
                     rows={16}
                     value={mvuDraft}
                     onChange={(e) => setMvuDraft(e.target.value)}
-                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-3 font-mono text-[11px] text-[#18181B] focus:border-[#18181B] focus:outline-none"
+                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-3 font-mono text-[11px] text-[#18181B] focus:border-[#78716C] focus:outline-none"
                   />
                 </div>
               )}
@@ -1563,7 +1351,7 @@ function RegexRow({
           type="checkbox"
           checked={!rx.disabled}
           onChange={onToggle}
-          className="h-4 w-4 cursor-pointer accent-[#18181B]"
+          className="h-4 w-4 cursor-pointer accent-[#78716C]"
         />
         {onDelete && (
           <button

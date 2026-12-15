@@ -130,15 +130,21 @@ export interface ChatSession {
 }
 
 export type ProviderKind =
-  | 'gemini-relay-openai'
+  | 'auto'
+  | 'openai-chat'
+  | 'openai-responses'
+  | 'anthropic-messages'
+  | 'google-gemini'
   | 'gemini-native'
+  // 兼容旧存档值
+  | 'gemini-relay-openai'
   | 'deepseek-official'
   | 'openai-relay';
 
 export interface ApiProfile {
   id: string;
   name: string;
-  providerPreset?: 'custom' | 'deepseek' | 'google-gemini' | 'openai';
+  providerPreset?: 'custom' | 'deepseek';
   kind: ProviderKind;
   baseUrl: string;
   apiKey: string;
@@ -189,65 +195,6 @@ export interface PresetProfile {
   personalityFormat?: string;
 }
 
-export interface TavoThemeBubbleStyle {
-  color?: number | null;
-  blur?: number;
-  radius?: number;
-  alignment?: 'left' | 'right' | string;
-}
-
-export interface TavoThemeFontStyle {
-  fontSize?: number;
-  fontWeight?: number;
-  color?: number | null;
-  toneHighlight?: boolean;
-  toneColor?: number | null;
-  toneFontStyle?: string;
-  quoteHighlight?: boolean;
-  quoteColor?: number | null;
-  quoteFontStyle?: string;
-}
-
-export interface TavoThemeConfig {
-  spec?: string;
-  name?: string;
-  display_mode?: string;
-  bubble_display_type?: 'bubble' | 'flat' | string;
-  custom_css?: string;
-  user_bubble?: TavoThemeBubbleStyle;
-  character_bubble?: TavoThemeBubbleStyle;
-  user_bubble_font?: TavoThemeFontStyle;
-  character_bubble_font?: TavoThemeFontStyle;
-  background?: {
-    charAvatar?: boolean;
-    image?: string | null;
-    imageOpacity?: number;
-    bottomOverlayColor?: number | null;
-    color?: number | null;
-  };
-  console?: {
-    color?: number | null;
-    blur?: number;
-    radius?: number;
-    sendColor?: number | null;
-    fontColor?: number | null;
-    placeholderColor?: number | null;
-  };
-  user_avatar?: { avatar?: boolean; radius?: number; name?: boolean };
-  character_avatar?: { avatar?: boolean; radius?: number; name?: boolean };
-}
-
-export interface AppTheme {
-  id: string;
-  name: string;
-  isBuiltIn?: boolean;
-  config: TavoThemeConfig;
-  customCss: string;
-  backgroundDataUrl?: string;
-  coverDataUrl?: string;
-  importedAt: number;
-}
-
 export interface AppSettings {
   userName: string;
   userPersona: string;
@@ -256,7 +203,6 @@ export interface AppSettings {
   apiProfiles: ApiProfile[];
   activePresetId: string;
   presets: PresetProfile[];
-  activeThemeId?: string;
   globalVariables: Record<string, unknown>;
 }
 
@@ -268,7 +214,6 @@ export interface BackupBundle {
   chats: ChatSession[];
   worldbooks?: Worldbook[];
   regexScripts?: RegexScript[];
-  themes?: AppTheme[];
   settings: AppSettings;
 }
 

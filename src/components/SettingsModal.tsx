@@ -1,22 +1,31 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
+  ChevronLeft,
   Download,
   Eye,
   EyeOff,
+  Link2,
   Loader2,
+  MoreVertical,
   Plus,
   RefreshCw,
+  Search,
   Server,
   Shield,
   Sliders,
+  Sparkles,
   Trash2,
   Upload,
   X,
-  AlertCircle,
 } from 'lucide-react';
 import type { ApiProfile, AppSettings, BackupBundle } from '../types/tavern';
-import { fetchAvailableModels, testApiConnection } from '../lib/llmClient';
+import {
+  fetchAvailableModels,
+  normalizeProtocolKind,
+  testApiConnection,
+} from '../lib/llmClient';
 import { exportFullBackup, importFullBackup } from '../lib/db';
 
 interface SettingsModalProps {
@@ -26,19 +35,48 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-type ProviderPresetKey = 'custom' | 'google-gemini' | 'deepseek' | 'openai';
+type ProviderChoice = 'custom' | 'deepseek';
+type ProtocolChoice =
+  | 'openai-chat'
+  | 'openai-responses'
+  | 'anthropic-messages'
+  | 'google-gemini'
+  | 'auto';
 
-function inferProviderPreset(api: ApiProfile): ProviderPresetKey {
-  if (api.providerPreset) return api.providerPreset;
+function inferProviderChoice(api: ApiProfile): ProviderChoice {
+  if (api.providerPreset === 'deepseek') return 'deepseek';
+  if (api.providerPreset === 'custom') return 'custom';
   if (api.baseUrl.includes('api.deepseek.com')) return 'deepseek';
-  if (api.baseUrl.includes('generativelanguage.googleapis.com')) return 'google-gemini';
-  if (api.baseUrl.includes('api.openai.com')) return 'openai';
   return 'custom';
+}
+
+function getProtocolTag(api: ApiProfile): string {
+  if (inferProviderChoice(api) === 'deepseek') return 'deepseek';
+  const norm = normalizeProtocolKind(api.kind);
+  switch (norm) {
+    case 'google-gemini':
+      return 'gemini_protocol';
+    case 'anthropic-messages':
+      return 'anthropic_messages';
+    case 'openai-responses':
+      return 'openai_responses';
+    case 'auto':
+      return 'auto_detect';
+    case 'openai-chat':
+    default:
+      return 'openai_protocol';
+  }
 }
 
 export function SettingsModal({ settings, onSave, onDataRestored, onClose }: SettingsModalProps) {
   const [tab, setTab] = useState<'api' | 'preset' | 'backup'>('api');
   const [draft, setDraft] = useState<AppSettings>(() => JSON.parse(JSON.stringify(settings)));
+
+  const [apiView, setApiView] = useState<'list' | 'edit'>('list');
+  const [editingApiId, setEditingApiId] = useState<string>(settings.activeApiId);
+  const [apiSearch, setApiSearch] = useState('');
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
@@ -51,30 +89,29 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
 
   const importInputRef = useRef<HTMLInputElement>(null);
 
-  const activeApi =
-    draft.apiProfiles.find((p) => p.id === draft.activeApiId) || draft.apiProfiles[0];
+  const editingApi = draft.apiProfiles.find((p) => p.id === editingApiId);
   const activePreset =
     draft.presets.find((p) => p.id === draft.activePresetId) || draft.presets[0];
 
-  const updateActiveApi = useCallback(
+  const updateEditingApi = useCallback(
     (patch: Partial<ApiProfile>) => {
       setDraft((prev) => ({
         ...prev,
         apiProfiles: prev.apiProfiles.map((p) =>
-          p.id === prev.activeApiId ? { ...p, ...patch } : p
+          p.id === editingApiId ? { ...p, ...patch } : p
         ),
       }));
     },
-    []
+    [editingApiId]
   );
 
-  const handleAddNewApi = () => {
+  const handleCreateNewApi = () => {
     const id = `api-${Date.now()}`;
     const newProfile: ApiProfile = {
       id,
-      name: '新接口',
+      name: `API ${draft.apiProfiles.length + 1}`,
       providerPreset: 'custom',
-      kind: 'openai-relay',
+      kind: 'auto',
       baseUrl: '',
       apiKey: '',
       model: '',
@@ -88,58 +125,65 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
     };
     setDraft((prev) => ({
       ...prev,
-      activeApiId: id,
+      activeApiId: prev.activeApiId || id,
       apiProfiles: [...prev.apiProfiles, newProfile],
     }));
+    setEditingApiId(id);
+    setApiView('edit');
     setModelsList([]);
     setModelsError('');
     setTestResult(null);
+    setManualModelMode(false);
   };
 
-  const removeActiveApi = () => {
-    if (draft.apiProfiles.length <= 1) return;
-    const remaining = draft.apiProfiles.filter((p) => p.id !== activeApi.id);
-    setDraft((prev) => ({
-      ...prev,
-      apiProfiles: remaining,
-      activeApiId: remaining[0].id,
-    }));
+  const handleOpenEditApi = (id: string) => {
+    setEditingApiId(id);
+    setApiView('edit');
+    setOpenMenuId(null);
     setModelsList([]);
     setModelsError('');
+    setTestResult(null);
+    setManualModelMode(false);
   };
 
-  const handleProviderChange = (provider: ProviderPresetKey) => {
-    if (provider === 'custom') {
-      updateActiveApi({ providerPreset: 'custom' });
-    } else if (provider === 'google-gemini') {
-      updateActiveApi({
-        providerPreset: 'google-gemini',
-        kind: 'gemini-native',
-        baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-      });
-    } else if (provider === 'deepseek') {
-      updateActiveApi({
+  const handleSetDefaultApi = (id: string) => {
+    const next = { ...draft, activeApiId: id };
+    setDraft(next);
+    onSave(next);
+    setOpenMenuId(null);
+  };
+
+  const handleDeleteApi = (id: string) => {
+    const remaining = draft.apiProfiles.filter((p) => p.id !== id);
+    const nextActiveId =
+      draft.activeApiId === id ? remaining[0]?.id || '' : draft.activeApiId;
+    const next = {
+      ...draft,
+      apiProfiles: remaining,
+      activeApiId: nextActiveId,
+    };
+    setDraft(next);
+    onSave(next);
+    setOpenMenuId(null);
+    if (apiView === 'edit' && editingApiId === id) {
+      setApiView('list');
+    }
+  };
+
+  const handleProviderChange = (provider: ProviderChoice) => {
+    if (provider === 'deepseek') {
+      updateEditingApi({
         providerPreset: 'deepseek',
-        kind: 'deepseek-official',
+        kind: 'openai-chat',
         baseUrl: 'https://api.deepseek.com/v1',
       });
-    } else if (provider === 'openai') {
-      updateActiveApi({
-        providerPreset: 'openai',
-        kind: 'openai-relay',
-        baseUrl: 'https://api.openai.com/v1',
-      });
+    } else {
+      updateEditingApi({ providerPreset: 'custom' });
     }
   };
 
-  const handleProtocolChange = (protocol: 'openai' | 'gemini') => {
-    if (protocol === 'gemini') {
-      updateActiveApi({ kind: 'gemini-native' });
-    } else {
-      const nextKind =
-        activeApi.providerPreset === 'deepseek' ? 'deepseek-official' : 'openai-relay';
-      updateActiveApi({ kind: nextKind });
-    }
+  const handleProtocolChange = (protocol: ProtocolChoice) => {
+    updateEditingApi({ kind: protocol });
   };
 
   const loadModels = useCallback(
@@ -155,7 +199,7 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
         const list = await fetchAvailableModels(profile, proxyPwd);
         setModelsList(list);
         if (list.length > 0 && !profile.model.trim()) {
-          updateActiveApi({ model: list[0] });
+          updateEditingApi({ model: list[0] });
         }
       } catch (err) {
         setModelsList([]);
@@ -164,41 +208,42 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
         setLoadingModels(false);
       }
     },
-    [updateActiveApi]
+    [updateEditingApi]
   );
 
-  // 当接口地址、密钥或协议变更且两者都已填写时，自动防抖拉取模型列表
   useEffect(() => {
-    if (tab !== 'api' || !activeApi) return;
-    if (!activeApi.baseUrl.trim() || !activeApi.apiKey.trim()) {
+    if (tab !== 'api' || apiView !== 'edit' || !editingApi) return;
+    if (!editingApi.baseUrl.trim() || !editingApi.apiKey.trim()) {
       setModelsList([]);
       setModelsError('');
       return;
     }
-    if (activeApi.baseUrl.includes('your-relay.example.com')) {
+    if (editingApi.baseUrl.includes('your-relay.example.com')) {
       return;
     }
     const timer = setTimeout(() => {
-      loadModels(activeApi, draft.proxyAccessPassword);
+      loadModels(editingApi, draft.proxyAccessPassword);
     }, 600);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     tab,
-    activeApi?.id,
-    activeApi?.baseUrl,
-    activeApi?.apiKey,
-    activeApi?.kind,
-    activeApi?.useProxy,
+    apiView,
+    editingApi?.id,
+    editingApi?.baseUrl,
+    editingApi?.apiKey,
+    editingApi?.kind,
+    editingApi?.useProxy,
     draft.proxyAccessPassword,
   ]);
 
   const handleTest = async () => {
+    if (!editingApi) return;
     setTesting(true);
     setTestResult(null);
     const start = Date.now();
     try {
-      const reply = await testApiConnection(activeApi, draft.proxyAccessPassword);
+      const reply = await testApiConnection(editingApi, draft.proxyAccessPassword);
       const ms = Date.now() - start;
       setTestResult({ ok: true, msg: `连接成功 (${ms}ms): ${reply.slice(0, 60)}` });
     } catch (err) {
@@ -209,6 +254,16 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
     } finally {
       setTesting(false);
     }
+  };
+
+  const handleSaveEditedApi = () => {
+    const next = {
+      ...draft,
+      activeApiId: draft.activeApiId || editingApi?.id || '',
+    };
+    setDraft(next);
+    onSave(next);
+    setApiView('list');
   };
 
   const handleExportBackup = async () => {
@@ -249,9 +304,20 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
     onClose();
   };
 
-  const currentProvider = activeApi ? inferProviderPreset(activeApi) : 'custom';
-  const currentProtocol: 'openai' | 'gemini' =
-    activeApi?.kind === 'gemini-native' ? 'gemini' : 'openai';
+  const filteredApis = draft.apiProfiles.filter((p) => {
+    if (!apiSearch.trim()) return true;
+    const q = apiSearch.trim().toLowerCase();
+    return (
+      p.name.toLowerCase().includes(q) ||
+      p.model.toLowerCase().includes(q) ||
+      getProtocolTag(p).toLowerCase().includes(q)
+    );
+  });
+
+  const currentProvider: ProviderChoice = editingApi ? inferProviderChoice(editingApi) : 'custom';
+  const currentProtocol: ProtocolChoice = editingApi
+    ? normalizeProtocolKind(editingApi.kind)
+    : 'auto';
 
   return (
     <div
@@ -260,10 +326,10 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#E4E2DC] bg-white text-[#18181B] shadow-xl"
+        className="flex h-[82vh] max-h-[720px] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#E4E2DC] bg-white text-[#18181B] shadow-xl"
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-[#ECEAE4] px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-between border-b border-[#ECEAE4] px-5 py-3.5">
           <div className="flex items-center gap-2">
             <Sliders className="h-4 w-4 text-[#52525B]" />
             <h2 className="text-[15px] font-semibold text-[#18181B]">接口与备份设置</h2>
@@ -278,7 +344,7 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
         </div>
 
         {/* Tabs */}
-        <div className="flex border-b border-[#ECEAE4] bg-[#FAF9F6] px-4">
+        <div className="flex shrink-0 border-b border-[#ECEAE4] bg-[#FAF9F6] px-4">
           {[
             { id: 'api' as const, label: '大模型接口', icon: Server },
             { id: 'preset' as const, label: '人设与预设', icon: Shield },
@@ -290,10 +356,13 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setTab(item.id)}
+                onClick={() => {
+                  setTab(item.id);
+                  setOpenMenuId(null);
+                }}
                 className={`flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-medium transition ${
                   active
-                    ? 'border-[#18181B] text-[#18181B]'
+                    ? 'border-[#78716C] text-[#18181B]'
                     : 'border-transparent text-[#71717A] hover:text-[#18181B]'
                 }`}
               >
@@ -306,56 +375,175 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
 
         {/* Body */}
         <div className="flex-1 space-y-4 overflow-y-auto p-5 text-sm">
-          {tab === 'api' && activeApi && (
-            <>
-              {/* 当前接口选择 + 新增/删除 */}
-              <div className="flex items-center gap-2">
-                <select
-                  value={activeApi.id}
-                  onChange={(e) => {
-                    setDraft((prev) => ({ ...prev, activeApiId: e.target.value }));
-                    setModelsList([]);
-                    setModelsError('');
-                    setTestResult(null);
-                  }}
-                  className="flex-1 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 py-2 text-sm text-[#18181B] focus:border-[#18181B] focus:outline-none"
-                >
-                  {draft.apiProfiles.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name || '未命名接口'}
-                      {p.model ? ` · ${p.model}` : ''}
-                    </option>
-                  ))}
-                </select>
+          {/* ===== 聊天 API 列表页 ===== */}
+          {tab === 'api' && apiView === 'list' && (
+            <div className="space-y-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-semibold text-[#18181B]">聊天 API</span>
                 <button
                   type="button"
-                  onClick={handleAddNewApi}
-                  className="flex items-center gap-1 rounded-xl border border-[#E2DFD7] bg-white px-3 py-2 text-xs font-medium text-[#18181B] hover:bg-[#F3F2EE]"
+                  onClick={handleCreateNewApi}
+                  className="flex items-center gap-1 rounded-full border border-[#D5D1C8] bg-transparent px-3.5 py-1.5 text-xs font-medium text-[#27272A] transition hover:bg-[#EFECE6]"
                 >
-                  <Plus className="h-3.5 w-3.5" /> 新增
+                  <Plus className="h-3.5 w-3.5" /> 新建
                 </button>
-                {draft.apiProfiles.length > 1 && (
+              </div>
+
+              <div className="relative">
+                <Search className="absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#A1A1AA]" />
+                <input
+                  type="text"
+                  value={apiSearch}
+                  onChange={(e) => setApiSearch(e.target.value)}
+                  placeholder="搜索聊天 API"
+                  className="w-full rounded-xl border border-[#E2DFD7] bg-[#F5F4F0] py-2 pr-3 pl-10 text-xs text-[#18181B] placeholder:text-[#A1A1AA] focus:border-[#78716C] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              {filteredApis.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[#E2DFD7] py-12 text-center text-xs text-[#71717A]">
+                  {draft.apiProfiles.length === 0
+                    ? '暂无已配置的大模型接口，点击右上角「+ 新建」添加'
+                    : '没有匹配的接口'}
+                </div>
+              ) : (
+                <div className="divide-y divide-[#F0EEE8]">
+                  {filteredApis.map((p) => {
+                    const isDefault = p.id === draft.activeApiId;
+                    const isDeepSeek = inferProviderChoice(p) === 'deepseek';
+                    const tag = getProtocolTag(p);
+                    return (
+                      <div
+                        key={p.id}
+                        onClick={() => handleOpenEditApi(p.id)}
+                        className="relative flex cursor-pointer items-center gap-3 rounded-xl px-2 py-3 transition hover:bg-[#FAF9F6]"
+                      >
+                        <div
+                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                            isDeepSeek
+                              ? 'bg-sky-50 text-sky-600'
+                              : 'bg-[#F3F2EE] text-[#52525B]'
+                          }`}
+                        >
+                          {isDeepSeek ? (
+                            <Sparkles className="h-4 w-4" />
+                          ) : (
+                            <Link2 className="h-4 w-4" />
+                          )}
+                        </div>
+
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`truncate text-sm font-medium ${
+                                isDefault ? 'text-amber-700' : 'text-[#18181B]'
+                              }`}
+                            >
+                              {p.name || '未命名接口'}
+                            </span>
+                            {isDefault && (
+                              <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
+                                默认
+                              </span>
+                            )}
+                          </div>
+                          <div className="truncate text-xs text-[#71717A]">
+                            {tag}: {p.model || '未选择模型'}
+                          </div>
+                        </div>
+
+                        <div
+                          className="relative shrink-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenMenuId((cur) => (cur === p.id ? null : p.id))
+                            }
+                            className="rounded-lg p-1.5 text-[#71717A] hover:bg-[#EFECE6] hover:text-[#18181B]"
+                          >
+                            <MoreVertical className="h-4 w-4" />
+                          </button>
+
+                          {openMenuId === p.id && (
+                            <div className="absolute top-9 right-0 z-20 w-32 overflow-hidden rounded-xl border border-[#E4E2DC] bg-white py-1 text-xs shadow-lg">
+                              {!isDefault && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleSetDefaultApi(p.id)}
+                                  className="block w-full px-3 py-2 text-left text-[#18181B] hover:bg-[#FAF9F6]"
+                                >
+                                  设为默认
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditApi(p.id)}
+                                className="block w-full px-3 py-2 text-left text-[#18181B] hover:bg-[#FAF9F6]"
+                              >
+                                编辑接口
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteApi(p.id)}
+                                className="block w-full px-3 py-2 text-left text-rose-600 hover:bg-rose-50"
+                              >
+                                删除
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ===== 编辑聊天 API 子视图 ===== */}
+          {tab === 'api' && apiView === 'edit' && editingApi && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between border-b border-[#EFECE6] pb-3">
+                <button
+                  type="button"
+                  onClick={() => setApiView('list')}
+                  className="flex items-center gap-0.5 rounded-lg px-2 py-1 text-xs font-medium text-[#52525B] hover:bg-[#F3F2EE] hover:text-[#18181B]"
+                >
+                  <ChevronLeft className="h-4 w-4" /> 返回列表
+                </button>
+                <span className="text-sm font-semibold text-[#18181B]">编辑聊天 API</span>
+                <div className="flex items-center gap-1.5">
+                  {editingApi.id !== draft.activeApiId && (
+                    <button
+                      type="button"
+                      onClick={() => handleSetDefaultApi(editingApi.id)}
+                      className="rounded-lg border border-[#E2DFD7] bg-transparent px-2.5 py-1 text-[11px] font-medium text-[#18181B] hover:bg-[#FAF9F6]"
+                    >
+                      设为默认
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={removeActiveApi}
-                    className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-2 text-[#71717A] hover:border-rose-300 hover:text-rose-600"
-                    title="删除当前接口配置"
+                    onClick={() => handleDeleteApi(editingApi.id)}
+                    className="rounded-lg p-1.5 text-[#71717A] hover:bg-rose-50 hover:text-rose-600"
+                    title="删除此接口"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
-                )}
+                </div>
               </div>
 
-              {/* 图2风格的简洁垂直表单 */}
               <div className="space-y-3.5">
                 <div>
                   <label className="mb-1.5 block text-xs font-medium text-[#71717A]">名称</label>
                   <input
                     type="text"
-                    value={activeApi.name}
-                    onChange={(e) => updateActiveApi({ name: e.target.value })}
+                    value={editingApi.name}
+                    onChange={(e) => updateEditingApi({ name: e.target.value })}
                     placeholder="例如：Gemini3.8"
-                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#F5F4F0] px-3.5 py-2.5 text-sm text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
+                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#F5F4F0] px-3.5 py-2.5 text-sm text-[#18181B] focus:border-[#78716C] focus:bg-white focus:outline-none"
                   />
                 </div>
 
@@ -363,13 +551,11 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
                   <label className="mb-1.5 block text-xs font-medium text-[#71717A]">服务提供方</label>
                   <select
                     value={currentProvider}
-                    onChange={(e) => handleProviderChange(e.target.value as ProviderPresetKey)}
-                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#F5F4F0] px-3.5 py-2.5 text-sm text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
+                    onChange={(e) => handleProviderChange(e.target.value as ProviderChoice)}
+                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#F5F4F0] px-3.5 py-2.5 text-sm text-[#18181B] focus:border-[#78716C] focus:bg-white focus:outline-none"
                   >
                     <option value="custom">自定义</option>
-                    <option value="google-gemini">Google Gemini 官方</option>
                     <option value="deepseek">DeepSeek 官方</option>
-                    <option value="openai">OpenAI 官方</option>
                   </select>
                 </div>
 
@@ -377,11 +563,14 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
                   <label className="mb-1.5 block text-xs font-medium text-[#71717A]">协议</label>
                   <select
                     value={currentProtocol}
-                    onChange={(e) => handleProtocolChange(e.target.value as 'openai' | 'gemini')}
-                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#F5F4F0] px-3.5 py-2.5 text-sm text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
+                    onChange={(e) => handleProtocolChange(e.target.value as ProtocolChoice)}
+                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#F5F4F0] px-3.5 py-2.5 text-sm text-[#18181B] focus:border-[#78716C] focus:bg-white focus:outline-none"
                   >
-                    <option value="openai">OpenAI 兼容</option>
-                    <option value="gemini">Google Gemini</option>
+                    <option value="openai-chat">OpenAI Chat Completions</option>
+                    <option value="openai-responses">OpenAI Responses</option>
+                    <option value="anthropic-messages">Anthropic Messages</option>
+                    <option value="google-gemini">Google Gemini</option>
+                    <option value="auto">自动检测</option>
                   </select>
                 </div>
 
@@ -389,14 +578,14 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
                   <label className="mb-1.5 block text-xs font-medium text-[#71717A]">接口地址</label>
                   <input
                     type="text"
-                    value={activeApi.baseUrl}
-                    onChange={(e) => updateActiveApi({ baseUrl: e.target.value })}
+                    value={editingApi.baseUrl}
+                    onChange={(e) => updateEditingApi({ baseUrl: e.target.value })}
                     placeholder={
-                      currentProtocol === 'gemini'
+                      currentProtocol === 'google-gemini'
                         ? 'https://api3.gemai.cc/v1beta'
                         : 'https://api.deepseek.com/v1'
                     }
-                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#F5F4F0] px-3.5 py-2.5 font-mono text-xs text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
+                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#F5F4F0] px-3.5 py-2.5 font-mono text-xs text-[#18181B] focus:border-[#78716C] focus:bg-white focus:outline-none"
                   />
                 </div>
 
@@ -405,10 +594,10 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
                   <div className="relative">
                     <input
                       type={showKey ? 'text' : 'password'}
-                      value={activeApi.apiKey}
-                      onChange={(e) => updateActiveApi({ apiKey: e.target.value })}
+                      value={editingApi.apiKey}
+                      onChange={(e) => updateEditingApi({ apiKey: e.target.value })}
                       placeholder="sk-..."
-                      className="w-full rounded-xl border border-[#E2DFD7] bg-[#F5F4F0] py-2.5 pr-10 pl-3.5 font-mono text-xs text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
+                      className="w-full rounded-xl border border-[#E2DFD7] bg-[#F5F4F0] py-2.5 pr-10 pl-3.5 font-mono text-xs text-[#18181B] focus:border-[#78716C] focus:bg-white focus:outline-none"
                     />
                     <button
                       type="button"
@@ -426,8 +615,10 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => loadModels(activeApi, draft.proxyAccessPassword)}
-                        disabled={loadingModels || !activeApi.baseUrl.trim() || !activeApi.apiKey.trim()}
+                        onClick={() => loadModels(editingApi, draft.proxyAccessPassword)}
+                        disabled={
+                          loadingModels || !editingApi.baseUrl.trim() || !editingApi.apiKey.trim()
+                        }
                         className="flex items-center gap-1 text-[11px] text-[#52525B] hover:text-[#18181B] disabled:opacity-40"
                       >
                         <RefreshCw className={`h-3 w-3 ${loadingModels ? 'animate-spin' : ''}`} />
@@ -447,12 +638,12 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
 
                   {modelsList.length > 0 && !manualModelMode ? (
                     <select
-                      value={activeApi.model}
-                      onChange={(e) => updateActiveApi({ model: e.target.value })}
-                      className="w-full rounded-xl border border-[#E2DFD7] bg-[#F5F4F0] px-3.5 py-2.5 font-mono text-xs text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
+                      value={editingApi.model}
+                      onChange={(e) => updateEditingApi({ model: e.target.value })}
+                      className="w-full rounded-xl border border-[#E2DFD7] bg-[#F5F4F0] px-3.5 py-2.5 font-mono text-xs text-[#18181B] focus:border-[#78716C] focus:bg-white focus:outline-none"
                     >
-                      {activeApi.model && !modelsList.includes(activeApi.model) && (
-                        <option value={activeApi.model}>{activeApi.model}</option>
+                      {editingApi.model && !modelsList.includes(editingApi.model) && (
+                        <option value={editingApi.model}>{editingApi.model}</option>
                       )}
                       {modelsList.map((m) => (
                         <option key={m} value={m}>
@@ -463,58 +654,60 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
                   ) : (
                     <input
                       type="text"
-                      value={activeApi.model}
-                      onChange={(e) => updateActiveApi({ model: e.target.value })}
+                      value={editingApi.model}
+                      onChange={(e) => updateEditingApi({ model: e.target.value })}
                       placeholder={
                         loadingModels
                           ? '正在从接口拉取可用模型...'
-                          : '填好接口地址和密钥后将自动拉取可选模型，也可直接输入'
+                          : '填好接口地址和密钥后自动拉取可选模型，也可直接输入'
                       }
-                      className="w-full rounded-xl border border-[#E2DFD7] bg-[#F5F4F0] px-3.5 py-2.5 font-mono text-xs text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
+                      className="w-full rounded-xl border border-[#E2DFD7] bg-[#F5F4F0] px-3.5 py-2.5 font-mono text-xs text-[#18181B] focus:border-[#78716C] focus:bg-white focus:outline-none"
                     />
                   )}
                   {modelsError && (
                     <p className="mt-1 text-[11px] text-amber-700">
-                      {modelsError}（你仍可直接在上方输入框手动填写模型名）
+                      {modelsError}（你仍可在上方输入框手动填写模型名）
                     </p>
                   )}
                 </div>
               </div>
 
-              {/* 保留图3的代理/流式开关区 */}
+              {/* 代理与流式开关卡片 */}
               <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-[#E6E4DE] bg-[#FAF9F6] p-3 sm:grid-cols-2">
                 <label className="flex cursor-pointer items-center justify-between gap-2 text-xs text-[#3F3F46]">
                   <span>走本站代理转发（防跨域）</span>
                   <input
                     type="checkbox"
-                    checked={activeApi.useProxy}
-                    onChange={(e) => updateActiveApi({ useProxy: e.target.checked })}
-                    className="h-4 w-4 accent-[#18181B]"
+                    checked={editingApi.useProxy}
+                    onChange={(e) => updateEditingApi({ useProxy: e.target.checked })}
+                    className="h-4 w-4 accent-[#78716C]"
                   />
                 </label>
                 <label className="flex cursor-pointer items-center justify-between gap-2 text-xs text-[#3F3F46]">
                   <span>流式输出 (Stream)</span>
                   <input
                     type="checkbox"
-                    checked={activeApi.stream}
-                    onChange={(e) => updateActiveApi({ stream: e.target.checked })}
-                    className="h-4 w-4 accent-[#18181B]"
+                    checked={editingApi.stream}
+                    onChange={(e) => updateEditingApi({ stream: e.target.checked })}
+                    className="h-4 w-4 accent-[#78716C]"
                   />
                 </label>
-                {activeApi.kind === 'gemini-native' && (
+                {(currentProtocol === 'google-gemini' || currentProtocol === 'auto') && (
                   <label className="flex cursor-pointer items-center justify-between gap-2 text-xs text-[#3F3F46] sm:col-span-2">
                     <span>关闭 Gemini 安全过滤 (BLOCK_NONE)</span>
                     <input
                       type="checkbox"
-                      checked={activeApi.geminiDisableSafety}
-                      onChange={(e) => updateActiveApi({ geminiDisableSafety: e.target.checked })}
-                      className="h-4 w-4 accent-[#18181B]"
+                      checked={editingApi.geminiDisableSafety}
+                      onChange={(e) =>
+                        updateEditingApi({ geminiDisableSafety: e.target.checked })
+                      }
+                      className="h-4 w-4 accent-[#78716C]"
                     />
                   </label>
                 )}
               </div>
 
-              {activeApi.useProxy && (
+              {editingApi.useProxy && (
                 <div>
                   <label className="mb-1 block text-xs text-[#71717A]">
                     代理访问密码（仅当你在 Netlify 配置了 ACCESS_PASSWORD 环境变量时填写）
@@ -526,7 +719,7 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
                       setDraft((prev) => ({ ...prev, proxyAccessPassword: e.target.value }))
                     }
                     placeholder="未设置环境变量则留空"
-                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 py-2 text-xs text-[#18181B] focus:border-[#18181B] focus:outline-none"
+                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 py-2 text-xs text-[#18181B] focus:border-[#78716C] focus:outline-none"
                   />
                 </div>
               )}
@@ -539,8 +732,8 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
                     step="0.05"
                     min="0"
                     max="2"
-                    value={activeApi.temperature}
-                    onChange={(e) => updateActiveApi({ temperature: Number(e.target.value) })}
+                    value={editingApi.temperature}
+                    onChange={(e) => updateEditingApi({ temperature: Number(e.target.value) })}
                     className="w-full rounded-lg border border-[#E2DFD7] bg-[#FAF9F6] px-2.5 py-1.5 text-xs text-[#18181B]"
                   />
                 </div>
@@ -551,8 +744,8 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
                     step="0.05"
                     min="0"
                     max="1"
-                    value={activeApi.topP}
-                    onChange={(e) => updateActiveApi({ topP: Number(e.target.value) })}
+                    value={editingApi.topP}
+                    onChange={(e) => updateEditingApi({ topP: Number(e.target.value) })}
                     className="w-full rounded-lg border border-[#E2DFD7] bg-[#FAF9F6] px-2.5 py-1.5 text-xs text-[#18181B]"
                   />
                 </div>
@@ -562,8 +755,8 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
                     type="number"
                     step="512"
                     min="256"
-                    value={activeApi.maxTokens}
-                    onChange={(e) => updateActiveApi({ maxTokens: Number(e.target.value) })}
+                    value={editingApi.maxTokens}
+                    onChange={(e) => updateEditingApi({ maxTokens: Number(e.target.value) })}
                     className="w-full rounded-lg border border-[#E2DFD7] bg-[#FAF9F6] px-2.5 py-1.5 text-xs text-[#18181B]"
                   />
                 </div>
@@ -573,39 +766,49 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
                     type="number"
                     step="4000"
                     min="4000"
-                    value={activeApi.contextLimit}
-                    onChange={(e) => updateActiveApi({ contextLimit: Number(e.target.value) })}
+                    value={editingApi.contextLimit}
+                    onChange={(e) => updateEditingApi({ contextLimit: Number(e.target.value) })}
                     className="w-full rounded-lg border border-[#E2DFD7] bg-[#FAF9F6] px-2.5 py-1.5 text-xs text-[#18181B]"
                   />
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleTest}
+                    disabled={testing}
+                    className="flex items-center gap-1.5 rounded-xl border border-[#E2DFD7] bg-transparent px-4 py-2 text-xs font-medium text-[#18181B] hover:bg-[#EFECE6] disabled:opacity-50"
+                  >
+                    {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                    测试连接
+                  </button>
+                  {testResult && (
+                    <div
+                      className={`flex items-center gap-1.5 text-xs ${
+                        testResult.ok ? 'text-emerald-700' : 'text-rose-600'
+                      }`}
+                    >
+                      {testResult.ok ? (
+                        <CheckCircle2 className="h-4 w-4 shrink-0" />
+                      ) : (
+                        <AlertCircle className="h-4 w-4 shrink-0" />
+                      )}
+                      <span className="break-all">{testResult.msg}</span>
+                    </div>
+                  )}
+                </div>
+
                 <button
                   type="button"
-                  onClick={handleTest}
-                  disabled={testing}
-                  className="flex items-center gap-1.5 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-4 py-2 text-xs font-medium text-[#18181B] hover:bg-[#EFECE6] disabled:opacity-50"
+                  onClick={handleSaveEditedApi}
+                  className="rounded-xl border border-[#D5D1C8] bg-transparent px-5 py-2 text-xs font-medium text-[#18181B] hover:bg-[#EFECE6]"
                 >
-                  {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-                  测试连接
+                  保存此接口
                 </button>
-                {testResult && (
-                  <div
-                    className={`flex items-center gap-1.5 text-xs ${
-                      testResult.ok ? 'text-emerald-700' : 'text-rose-600'
-                    }`}
-                  >
-                    {testResult.ok ? (
-                      <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    ) : (
-                      <AlertCircle className="h-4 w-4 shrink-0" />
-                    )}
-                    <span className="break-all">{testResult.msg}</span>
-                  </div>
-                )}
               </div>
-            </>
+            </div>
           )}
 
           {tab === 'preset' && activePreset && (
@@ -619,7 +822,7 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
                     type="text"
                     value={draft.userName}
                     onChange={(e) => setDraft((p) => ({ ...p, userName: e.target.value }))}
-                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 py-2 text-[#18181B] focus:border-[#18181B] focus:outline-none"
+                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 py-2 text-[#18181B] focus:border-[#78716C] focus:outline-none"
                   />
                 </div>
                 <div>
@@ -627,7 +830,7 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
                   <select
                     value={activePreset.id}
                     onChange={(e) => setDraft((p) => ({ ...p, activePresetId: e.target.value }))}
-                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 py-2 text-[#18181B] focus:border-[#18181B] focus:outline-none"
+                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 py-2 text-[#18181B] focus:border-[#78716C] focus:outline-none"
                   >
                     {draft.presets.map((pr) => (
                       <option key={pr.id} value={pr.id}>
@@ -647,7 +850,7 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
                   value={draft.userPersona}
                   onChange={(e) => setDraft((p) => ({ ...p, userPersona: e.target.value }))}
                   placeholder="例如：性格沉稳、擅长观察细节..."
-                  className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-3 text-xs text-[#18181B] focus:border-[#18181B] focus:outline-none"
+                  className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-3 text-xs text-[#18181B] focus:border-[#78716C] focus:outline-none"
                 />
               </div>
 
@@ -672,7 +875,7 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
                           ),
                         }))
                       }
-                      className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-3 text-xs leading-relaxed text-[#18181B] focus:border-[#18181B] focus:outline-none"
+                      className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-3 text-xs leading-relaxed text-[#18181B] focus:border-[#78716C] focus:outline-none"
                     />
                   </div>
 
@@ -694,7 +897,7 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
                         }))
                       }
                       placeholder="会在对话历史最末尾注入，用于强调文风或变量输出格式"
-                      className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-3 text-xs text-[#18181B] focus:border-[#18181B] focus:outline-none"
+                      className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-3 text-xs text-[#18181B] focus:border-[#78716C] focus:outline-none"
                     />
                   </div>
                 </>
@@ -707,21 +910,21 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
               <div className="rounded-xl border border-[#E6E4DE] bg-[#FAF9F6] p-4">
                 <h3 className="mb-1.5 text-sm font-semibold text-[#18181B]">纯本地数据备份与迁移</h3>
                 <p className="mb-3 text-xs leading-relaxed text-[#71717A]">
-                  所有角色卡、世界书、正则、主题、变量快照、对话记录和 API 配置都保存在你当前浏览器的 IndexedDB
+                  所有角色卡、世界书、正则、变量快照、对话记录和 API 配置都保存在你当前浏览器的 IndexedDB
                   中。换手机或电脑继续玩时，点击导出备份文件再导入即可同步。
                 </p>
                 <div className="flex flex-wrap gap-2.5">
                   <button
                     type="button"
                     onClick={handleExportBackup}
-                    className="flex items-center gap-1.5 rounded-xl bg-[#18181B] px-4 py-2 text-xs font-medium text-white hover:bg-[#27272A]"
+                    className="flex items-center gap-1.5 rounded-xl border border-[#D5D1C8] bg-transparent px-4 py-2 text-xs font-medium text-[#18181B] hover:bg-[#EFECE6]"
                   >
                     <Download className="h-4 w-4" /> 导出全量备份 (.json)
                   </button>
                   <button
                     type="button"
                     onClick={() => importInputRef.current?.click()}
-                    className="flex items-center gap-1.5 rounded-xl border border-[#E2DFD7] bg-white px-4 py-2 text-xs font-medium text-[#18181B] hover:bg-[#F3F2EE]"
+                    className="flex items-center gap-1.5 rounded-xl border border-[#E2DFD7] bg-transparent px-4 py-2 text-xs font-medium text-[#18181B] hover:bg-[#EFECE6]"
                   >
                     <Upload className="h-4 w-4" /> 导入备份恢复
                   </button>
@@ -749,7 +952,7 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
         </div>
 
         {/* Footer */}
-        <div className="flex justify-end gap-2 border-t border-[#ECEAE4] bg-[#FAF9F6] px-5 py-3">
+        <div className="flex shrink-0 justify-end gap-2 border-t border-[#ECEAE4] bg-[#FAF9F6] px-5 py-3">
           <button
             type="button"
             onClick={onClose}
@@ -760,7 +963,7 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
           <button
             type="button"
             onClick={handleSaveAndClose}
-            className="rounded-xl bg-[#18181B] px-5 py-2 text-xs font-medium text-white hover:bg-[#27272A]"
+            className="rounded-xl border border-[#D5D1C8] bg-transparent px-5 py-2 text-xs font-medium text-[#18181B] hover:bg-[#EFECE6]"
           >
             保存设置
           </button>
