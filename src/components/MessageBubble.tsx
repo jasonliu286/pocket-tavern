@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 import {
-  Code2,
   Copy,
   Edit3,
   RefreshCw,
@@ -113,7 +112,6 @@ export function MessageBubble({
   onRegenerate,
   onSandboxAction,
 }: MessageBubbleProps) {
-  const [showRaw, setShowRaw] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [editDraft, setEditDraft] = useState('');
   const [copied, setCopied] = useState(false);
@@ -143,7 +141,6 @@ export function MessageBubble({
   );
 
   const displayText = useMemo(() => {
-    if (showRaw) return activeText;
     let sourceText = activeText;
     const hasStatusPlaceholderRegex = mergedRegexScripts.some(
       (r) => !r.disabled && r.findRegex.includes('StatusPlaceHolderImpl')
@@ -166,15 +163,14 @@ export function MessageBubble({
       macroCtx,
     });
     return substituteMacros(afterRegex, macroCtx);
-  }, [showRaw, activeText, mergedRegexScripts, isUser, isStreaming, allMessages.length, messageIndex, macroCtx]);
+  }, [activeText, mergedRegexScripts, isUser, isStreaming, allMessages.length, messageIndex, macroCtx]);
 
   const segments = useMemo(() => {
-    if (showRaw) return [];
     if (isStreaming && /<(?:script|style)[\s>]/i.test(displayText) && !/<\/(?:script|style)>/i.test(displayText)) {
       return [{ type: 'markdown' as const, content: displayText }];
     }
     return splitMessageIntoSegments(displayText);
-  }, [showRaw, isStreaming, displayText]);
+  }, [isStreaming, displayText]);
 
   const sandboxSnapshot: SandboxSnapshot = useMemo(
     () => ({
@@ -237,58 +233,6 @@ export function MessageBubble({
             </span>
             <span className="text-[11px] text-[#A1A1AA]">#{messageIndex}</span>
           </div>
-
-          {/* 操作按钮 */}
-          {!isStreaming && !isEditing && (
-            <div className="flex items-center gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100">
-              <button
-                type="button"
-                onClick={() => setShowRaw((v) => !v)}
-                className={`rounded-lg p-1.5 text-xs transition ${
-                  showRaw
-                    ? 'border border-[#D5D1C8] bg-[#EFECE6] text-[#18181B]'
-                    : 'text-[#71717A] hover:bg-[#EFECE6] hover:text-[#18181B]'
-                }`}
-                title={showRaw ? '切回渲染视图' : '查看原始文本'}
-              >
-                <Code2 className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={handleCopy}
-                className="rounded-lg p-1.5 text-[#71717A] transition hover:bg-[#EFECE6] hover:text-[#18181B]"
-                title="复制原文"
-              >
-                {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-              </button>
-              <button
-                type="button"
-                onClick={startEdit}
-                className="rounded-lg p-1.5 text-[#71717A] transition hover:bg-[#EFECE6] hover:text-[#18181B]"
-                title="编辑消息"
-              >
-                <Edit3 className="h-3.5 w-3.5" />
-              </button>
-              {!isUser && onRegenerate && (
-                <button
-                  type="button"
-                  onClick={() => onRegenerate(message.id)}
-                  className="rounded-lg p-1.5 text-[#71717A] transition hover:bg-[#EFECE6] hover:text-[#18181B]"
-                  title="重新生成 / 新建分支"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => onDelete(message.id)}
-                className="rounded-lg p-1.5 text-[#71717A] transition hover:bg-rose-50 hover:text-rose-600"
-                title="删除此消息"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
         </div>
 
         {/* 深度思考折叠 */}
@@ -337,54 +281,96 @@ export function MessageBubble({
               </button>
             </div>
           </div>
-        ) : showRaw ? (
-          <pre className="w-full overflow-x-auto rounded-xl border border-[#E6E4DE] bg-[#F3F2EE] p-3 text-xs leading-relaxed whitespace-pre-wrap text-[#27272A]">
-            {activeText}
-          </pre>
         ) : (
-          <div
-            className={`w-full ${
-              isUser
-                ? 'tav-user-bubble rounded-2xl border border-[#E8E5DD] bg-[#F2F0EA] px-4 py-3 text-[#18181B]'
-                : 'tav-bubble'
-            }`}
-          >
-            <div className={isUser ? 'tav-user-bubble-content' : 'tav-bubble-content'}>
-              <div
-                className={`space-y-2 ${
-                  isUser ? 'tav-user-bubble-content-body' : 'tav-bubble-content-body'
-                }`}
-              >
-                {segments.map((seg, idx) => {
-                  if (seg.type === 'html-sandbox') {
+          <>
+            <div
+              className={`w-full ${
+                isUser
+                  ? 'tav-user-bubble rounded-2xl border border-[#E8E5DD] bg-[#F2F0EA] px-4 py-3 text-[#18181B]'
+                  : 'tav-bubble'
+              }`}
+            >
+              <div className={isUser ? 'tav-user-bubble-content' : 'tav-bubble-content'}>
+                <div
+                  className={`space-y-2 ${
+                    isUser ? 'tav-user-bubble-content-body' : 'tav-bubble-content-body'
+                  }`}
+                >
+                  {segments.map((seg, idx) => {
+                    if (seg.type === 'html-sandbox') {
+                      return (
+                        <SandboxFrame
+                          key={`${message.id}-sb-${idx}`}
+                          html={seg.content}
+                          snapshot={sandboxSnapshot}
+                          onAction={onSandboxAction}
+                        />
+                      );
+                    }
+                    const cleanHtml = DOMPurify.sanitize(marked.parse(seg.content) as string, {
+                      ADD_TAGS: ['details', 'summary', 'q'],
+                      ADD_ATTR: ['open', 'class'],
+                    });
+                    const highlightedHtml = highlightDialogueAndTone(cleanHtml);
                     return (
-                      <SandboxFrame
-                        key={`${message.id}-sb-${idx}`}
-                        html={seg.content}
-                        snapshot={sandboxSnapshot}
-                        onAction={onSandboxAction}
+                      <div
+                        key={`${message.id}-md-${idx}`}
+                        className="tav-message-content prose-tavern break-words"
+                        dangerouslySetInnerHTML={{ __html: highlightedHtml }}
                       />
                     );
-                  }
-                  const cleanHtml = DOMPurify.sanitize(marked.parse(seg.content) as string, {
-                    ADD_TAGS: ['details', 'summary', 'q'],
-                    ADD_ATTR: ['open', 'class'],
-                  });
-                  const highlightedHtml = highlightDialogueAndTone(cleanHtml);
-                  return (
-                    <div
-                      key={`${message.id}-md-${idx}`}
-                      className="tav-message-content prose-tavern break-words"
-                      dangerouslySetInnerHTML={{ __html: highlightedHtml }}
-                    />
-                  );
-                })}
-                {isStreaming && !activeText && (
-                  <span className="inline-block h-4 w-2 animate-pulse rounded bg-[#71717A]/40" />
-                )}
+                  })}
+                  {isStreaming && !activeText && (
+                    <span className="inline-block h-4 w-2 animate-pulse rounded bg-[#71717A]/40" />
+                  )}
+                </div>
               </div>
             </div>
-          </div>
+
+            {/* 左下角操作栏：重新生成 → 修改 → 删除 → 复制 */}
+            {!isStreaming && (
+              <div className="mt-2 flex items-center justify-start gap-1">
+                {!isUser && onRegenerate && (
+                  <button
+                    type="button"
+                    onClick={() => onRegenerate(message.id)}
+                    className="rounded-lg p-1.5 text-[#71717A] transition hover:bg-[#EFECE6] hover:text-[#18181B]"
+                    title="重新生成"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={startEdit}
+                  className="rounded-lg p-1.5 text-[#71717A] transition hover:bg-[#EFECE6] hover:text-[#18181B]"
+                  title="修改"
+                >
+                  <Edit3 className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDelete(message.id)}
+                  className="rounded-lg p-1.5 text-[#71717A] transition hover:bg-rose-50 hover:text-rose-600"
+                  title="删除"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopy}
+                  className="rounded-lg p-1.5 text-[#71717A] transition hover:bg-[#EFECE6] hover:text-[#18181B]"
+                  title="复制"
+                >
+                  {copied ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>
