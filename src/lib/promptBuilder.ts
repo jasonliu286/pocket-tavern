@@ -10,6 +10,7 @@ import type {
 import { scanLorebook } from './lorebook';
 import { substituteMacros, type MacroContext } from './macros';
 import { applyRegexScripts } from './regexEngine';
+import { getActiveMessageThought, scanThoughtBlocks, stripThoughtTags } from './unspokenThoughts';
 
 export interface ExtensionPromptInjection {
   key: string;
@@ -30,6 +31,10 @@ export interface BuildPromptOptions {
   extraWorldbooks?: Worldbook[];
   globalRegexScripts?: RegexScript[];
   extensionPrompts?: ExtensionPromptInjection[];
+  thoughtContextRules?: {
+    stripAiThoughts: boolean;
+    stripUserThoughts: boolean;
+  };
   contextLimitChars?: number;
 }
 
@@ -129,12 +134,29 @@ export function buildPromptMessages(opts: BuildPromptOptions): BuildPromptResult
     ...card.regex_scripts,
   ];
 
-  // 处理每条历史消息：先应用 prompt 阶段正则与宏替换
+  // 处理每条历史消息：先应用想法上下文规则，再应用 prompt 阶段正则与宏替换
+  const stripAiThoughts = opts.thoughtContextRules?.stripAiThoughts ?? true;
+  const stripUserThoughts = opts.thoughtContextRules?.stripUserThoughts ?? true;
   const processedHistory: Array<{ role: 'user' | 'assistant' | 'system'; content: string }> = [];
   for (let i = 0; i < visibleMessages.length; i++) {
     const m = visibleMessages[i];
     const depth = visibleMessages.length - 1 - i;
-    const raw = getActiveSwipeText(m);
+    let raw = getActiveSwipeText(m);
+    if (m.role === 'user') {
+      if (stripUserThoughts) {
+        raw = stripThoughtTags(raw);
+      } else if (scanThoughtBlocks(raw).length === 0) {
+        const archived = getActiveMessageThought(m);
+        if (archived) raw = `${raw}\n\n<thought>\n${archived}\n</thought>`;
+      }
+    } else if (m.role === 'assistant') {
+      if (stripAiThoughts) {
+        raw = stripThoughtTags(raw);
+      } else if (scanThoughtBlocks(raw).length === 0) {
+        const archived = getActiveMessageThought(m);
+        if (archived) raw = `${raw}\n\n<thought>\n${archived}\n</thought>`;
+      }
+    }
     const placement: 1 | 2 = m.role === 'user' ? 1 : 2;
     let text = applyRegexScripts(raw, mergedRegex, {
       placement,

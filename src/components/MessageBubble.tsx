@@ -10,27 +10,49 @@ import {
   Check,
   X,
 } from 'lucide-react';
-import type { CharacterCard, ChatMessage, RegexScript } from '../types/tavern';
+import type {
+  ApiProfile,
+  CharacterCard,
+  ChatMessage,
+  PresetProfile,
+  RegexScript,
+} from '../types/tavern';
 import { applyRegexScripts } from '../lib/regexEngine';
 import { substituteMacros, type MacroContext } from '../lib/macros';
 import { splitMessageIntoSegments, type SandboxSnapshot } from '../lib/sandboxBridge';
+import {
+  stripThoughtTags,
+  type UnspokenThoughtsChatMeta,
+  type UnspokenThoughtsSettings,
+} from '../lib/unspokenThoughts';
 import { SandboxFrame, type SandboxActionEvent } from './SandboxFrame';
+import { UnspokenThoughtBubble } from './UnspokenThoughtBubble';
 
 interface MessageBubbleProps {
   message: ChatMessage;
   messageIndex: number;
   allMessages: ChatMessage[];
   card: CharacterCard;
+  preset?: PresetProfile | null;
   extraRegexScripts?: RegexScript[];
   userName: string;
   userPersona: string;
   chatVariables: Record<string, unknown>;
   globalVariables: Record<string, unknown>;
+  utSettings?: UnspokenThoughtsSettings;
+  utChatMeta?: UnspokenThoughtsChatMeta;
+  activeApi?: ApiProfile | null;
+  proxyAccessPassword?: string;
   isStreaming?: boolean;
+  isLatestUserMessage?: boolean;
   onEdit: (msgId: string, newContent: string) => void;
   onDelete: (msgId: string) => void;
   onRegenerate?: (msgId: string) => void;
   onSandboxAction: (event: SandboxActionEvent) => void;
+  onUpdateMessage?: (updated: ChatMessage) => Promise<void>;
+  onToggleFavouriteThought?: (messageId: string) => Promise<void>;
+  onSaveUtSettings?: (patch: Partial<UnspokenThoughtsSettings>) => Promise<void>;
+  onShowToast?: (msg: string) => void;
 }
 
 marked.setOptions({
@@ -101,16 +123,26 @@ export function MessageBubble({
   messageIndex,
   allMessages,
   card,
+  preset = null,
   extraRegexScripts = [],
   userName,
   userPersona,
   chatVariables,
   globalVariables,
+  utSettings,
+  utChatMeta,
+  activeApi = null,
+  proxyAccessPassword = '',
   isStreaming,
+  isLatestUserMessage = false,
   onEdit,
   onDelete,
   onRegenerate,
   onSandboxAction,
+  onUpdateMessage,
+  onToggleFavouriteThought,
+  onSaveUtSettings,
+  onShowToast,
 }: MessageBubbleProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [editDraft, setEditDraft] = useState('');
@@ -140,8 +172,16 @@ export function MessageBubble({
     [extraRegexScripts, card.regex_scripts]
   );
 
+  const hideDisplayTags = utSettings?.hideDisplayTags ?? true;
+
   const displayText = useMemo(() => {
     let sourceText = activeText;
+    if (hideDisplayTags) {
+      sourceText = stripThoughtTags(sourceText);
+      if (isStreaming) {
+        sourceText = sourceText.replace(/<thought(?:\s[^>]*)?>[\s\S]*$/i, '').trimEnd();
+      }
+    }
     const hasStatusPlaceholderRegex = mergedRegexScripts.some(
       (r) => !r.disabled && r.findRegex.includes('StatusPlaceHolderImpl')
     );
@@ -163,7 +203,7 @@ export function MessageBubble({
       macroCtx,
     });
     return substituteMacros(afterRegex, macroCtx);
-  }, [activeText, mergedRegexScripts, isUser, isStreaming, allMessages.length, messageIndex, macroCtx]);
+  }, [activeText, hideDisplayTags, mergedRegexScripts, isUser, isStreaming, allMessages.length, messageIndex, macroCtx]);
 
   const segments = useMemo(() => {
     if (isStreaming && /<(?:script|style)[\s>]/i.test(displayText) && !/<\/(?:script|style)>/i.test(displayText)) {
@@ -339,6 +379,29 @@ export function MessageBubble({
                 </div>
               </div>
             </div>
+
+            {/* 未说出口的想法（角色 & 玩家消息折叠想法气泡） */}
+            {utSettings && utChatMeta && onUpdateMessage && onToggleFavouriteThought && onSaveUtSettings && onShowToast && (
+              <UnspokenThoughtBubble
+                message={message}
+                messageIndex={messageIndex}
+                allMessages={allMessages}
+                card={card}
+                preset={preset}
+                userName={userName}
+                userPersona={userPersona}
+                utSettings={utSettings}
+                chatMeta={utChatMeta}
+                activeApi={activeApi}
+                proxyAccessPassword={proxyAccessPassword}
+                isStreaming={isStreaming}
+                isLatestUserMessage={isLatestUserMessage}
+                onUpdateMessage={onUpdateMessage}
+                onToggleFavourite={onToggleFavouriteThought}
+                onSaveUtSettings={onSaveUtSettings}
+                onShowToast={onShowToast}
+              />
+            )}
 
             {/* 左下角操作栏：重新生成 → 修改 → 删除 → 复制 */}
             {!isStreaming && (

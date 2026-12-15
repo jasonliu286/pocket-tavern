@@ -50,7 +50,24 @@ import { SettingsModal } from './components/SettingsModal';
 import { ControlHubModal } from './components/ControlHubModal';
 import { GreetingPickerModal } from './components/GreetingPickerModal';
 import { InspirationModal, type InspirationTab } from './components/InspirationModal';
+import {
+  UnspokenThoughtsModal,
+  type UnspokenThoughtsTab,
+} from './components/UnspokenThoughtsModal';
 import { PluginsModal } from './components/PluginsModal';
+import {
+  UT_CHAT_META_KEY,
+  UT_EXT_KEY,
+  buildThoughtInstructionForMainGeneration,
+  generateThoughtForMessage,
+  processAssistantReplyThought,
+  readUtChatMeta,
+  readUtSettings,
+  saveThoughtVersionOnMessage,
+  scanThoughtBlocks,
+  type UnspokenThoughtsChatMeta,
+  type UnspokenThoughtsSettings,
+} from './lib/unspokenThoughts';
 import type { SandboxActionEvent } from './components/SandboxFrame';
 import {
   getExtensionPrompts,
@@ -126,6 +143,8 @@ export default function App() {
   const [pluginsOpen, setPluginsOpen] = useState(false);
   const [inspirationOpen, setInspirationOpen] = useState(false);
   const [inspirationTab, setInspirationTab] = useState<InspirationTab | undefined>(undefined);
+  const [unspokenOpen, setUnspokenOpen] = useState(false);
+  const [unspokenTab, setUnspokenTab] = useState<UnspokenThoughtsTab | undefined>(undefined);
   const [bootstrapped, setBootstrapped] = useState(false);
   const [greetingQueue, setGreetingQueue] = useState<GreetingModalTask[]>([]);
   const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
@@ -136,6 +155,8 @@ export default function App() {
   const abortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const chatBottomRef = useRef<HTMLDivElement>(null);
+  const chatsRef = useRef<ChatSession[]>(chats);
+  chatsRef.current = chats;
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -215,6 +236,108 @@ export default function App() {
       ...getExtensionRegexScripts(),
     ],
     [globalRegexScripts, activePreset, settings.extensionSettings]
+  );
+
+  const utSettings = useMemo(() => readUtSettings(settings), [settings]);
+  const utChatMeta = useMemo(() => readUtChatMeta(activeChat), [activeChat]);
+  const latestUserMsgId = useMemo(() => {
+    const msgs = activeChat?.messages || [];
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role === 'user') return msgs[i].id;
+    }
+    return '';
+  }, [activeChat?.messages]);
+
+  const handleSaveUtSettings = useCallback(
+    async (
+      nextOrPatch: UnspokenThoughtsSettings | Partial<UnspokenThoughtsSettings>,
+      replace = false
+    ) => {
+      setSettings((prev) => {
+        const cur = readUtSettings(prev);
+        const merged = replace
+          ? (nextOrPatch as UnspokenThoughtsSettings)
+          : { ...cur, ...nextOrPatch };
+        const nextSettings: AppSettings = {
+          ...prev,
+          extensionSettings: {
+            ...(prev.extensionSettings ?? {}),
+            [UT_EXT_KEY]: merged,
+          },
+        };
+        void saveSettings(nextSettings);
+        return nextSettings;
+      });
+    },
+    []
+  );
+
+  const handleSaveUtChatMeta = useCallback(
+    async (chatId: string, nextMeta: UnspokenThoughtsChatMeta) => {
+      setChats((prev) =>
+        prev.map((c) => {
+          if (c.id !== chatId) return c;
+          const updated: ChatSession = {
+            ...c,
+            chatMetadata: {
+              ...(c.chatMetadata ?? {}),
+              [UT_CHAT_META_KEY]: nextMeta,
+            },
+            updatedAt: Date.now(),
+          };
+          void saveChat(updated);
+          return updated;
+        })
+      );
+    },
+    []
+  );
+
+  const handleUpdateSingleMessage = useCallback(
+    async (chatId: string, updatedMsg: ChatMessage) => {
+      setChats((prev) =>
+        prev.map((c) => {
+          if (c.id !== chatId) return c;
+          const nextChat: ChatSession = {
+            ...c,
+            messages: c.messages.map((m) => (m.id === updatedMsg.id ? updatedMsg : m)),
+            updatedAt: Date.now(),
+          };
+          void saveChat(nextChat);
+          return nextChat;
+        })
+      );
+    },
+    []
+  );
+
+  const handleToggleFavouriteThought = useCallback(
+    async (chatId: string, messageId: string) => {
+      setChats((prev) =>
+        prev.map((c) => {
+          if (c.id !== chatId) return c;
+          const curMeta = readUtChatMeta(c);
+          const exists = curMeta.favourites.includes(messageId);
+          const nextMeta: UnspokenThoughtsChatMeta = {
+            ...curMeta,
+            favourites: exists
+              ? curMeta.favourites.filter((id) => id !== messageId)
+              : [...curMeta.favourites, messageId],
+          };
+          const nextChat: ChatSession = {
+            ...c,
+            chatMetadata: {
+              ...(c.chatMetadata ?? {}),
+              [UT_CHAT_META_KEY]: nextMeta,
+            },
+            updatedAt: Date.now(),
+          };
+          void saveChat(nextChat);
+          return nextChat;
+        })
+      );
+    },
+    []
   );
 
   const handleAppendInput = useCallback((text: string) => {
@@ -416,6 +539,26 @@ export default function App() {
       const chatWbIds = baseChat.attachedWorldbookIds ?? card.attachedWorldbookIds ?? [];
       const extraWbs = worldbooks.filter((w) => chatWbIds.includes(w.id));
 
+      const curUtSettings = readUtSettings(settings);
+      const curUtChatMeta = readUtChatMeta(baseChat);
+      const thoughtInstruction = buildThoughtInstructionForMainGeneration({
+        card,
+        preset: activePreset || null,
+        userName: settings.userName,
+        utSettings: curUtSettings,
+        chatMeta: curUtChatMeta,
+      });
+      const combinedExtensionPrompts = [...getExtensionPrompts()];
+      if (thoughtInstruction) {
+        combinedExtensionPrompts.push({
+          key: 'unspoken_thoughts',
+          content: thoughtInstruction,
+          depth: 0,
+          order: 9500,
+          role: 'system',
+        });
+      }
+
       const { messages: promptMsgs, activatedLoreTitles } = buildPromptMessages({
         card,
         messages: historyBefore,
@@ -426,7 +569,11 @@ export default function App() {
         globalVariables: settings.globalVariables,
         extraWorldbooks: extraWbs,
         globalRegexScripts,
-        extensionPrompts: getExtensionPrompts(),
+        extensionPrompts: combinedExtensionPrompts,
+        thoughtContextRules: {
+          stripAiThoughts: !curUtSettings.keepThoughtInContext,
+          stripUserThoughts: curUtSettings.hideUserThoughts,
+        },
         contextLimitChars: activeApi.contextLimit,
       });
 
@@ -479,20 +626,24 @@ export default function App() {
               return;
             }
             const { mvuData } = applyMvuUpdateFromText(finalText, prevMvu);
+            const freshestChat =
+              chatsRef.current.find((c) => c.id === baseChat.id) ?? latestChat;
+            const latestUtSettings = readUtSettings(settings);
             const finalChat: ChatSession = {
-              ...latestChat,
+              ...freshestChat,
               updatedAt: Date.now(),
-              messages: latestChat.messages.map((m) => {
+              messages: freshestChat.messages.map((m) => {
                 if (m.id !== targetAssistantMsgId) return m;
                 const swipes = [...(m.swipes || [''])];
                 swipes[m.swipeId] = finalText;
-                return {
+                const rawUpdated: ChatMessage = {
                   ...m,
                   content: finalText,
                   swipes,
                   reasoning: finalReasoning || m.reasoning,
                   mvuData: mvuData ?? prevMvu,
                 };
+                return processAssistantReplyThought(rawUpdated, latestUtSettings);
               }),
             };
             await persistChat(finalChat);
@@ -540,7 +691,11 @@ export default function App() {
 
       if (!overrideText) setInput('');
 
-      const userMsg: ChatMessage = {
+      const curUt = readUtSettings(settings);
+      const curUtMeta = readUtChatMeta(currentChat);
+      const handWrittenBlocks = scanThoughtBlocks(text);
+
+      let userMsg: ChatMessage = {
         id: crypto.randomUUID(),
         role: 'user',
         name: settings.userName,
@@ -549,6 +704,12 @@ export default function App() {
         swipeId: 0,
         timestamp: Date.now(),
       };
+      if (handWrittenBlocks.length > 0) {
+        const mergedThought = handWrittenBlocks.map((b) => b.text).join('\n\n');
+        userMsg = saveThoughtVersionOnMessage(userMsg, mergedThought, {
+          keepInContext: !curUt.hideUserThoughts && curUt.keepThoughtInContext,
+        });
+      }
 
       const chatWithUser: ChatSession = {
         ...currentChat,
@@ -562,6 +723,40 @@ export default function App() {
       await stEventSource.emit(ST_EVENT_TYPES.MESSAGE_SENT, chatWithUser.messages.length - 1);
       await stEventSource.emit(ST_EVENT_TYPES.USER_MESSAGE_RENDERED, chatWithUser.messages.length - 1);
       setTimeout(() => chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 50);
+
+      // 我的想法「自动生成」：后台非阻塞为本次玩家发言生成内心独白
+      if (
+        curUt.userThoughtMode === 'auto' &&
+        !curUtMeta.chatOffAll &&
+        handWrittenBlocks.length === 0
+      ) {
+        const userMsgIdx = chatWithUser.messages.length - 1;
+        void (async () => {
+          try {
+            const generated = await generateThoughtForMessage({
+              targetIndex: userMsgIdx,
+              messages: chatWithUser.messages,
+              card: activeCard,
+              preset: activePreset || null,
+              userName: settings.userName,
+              userPersona: settings.userPersona,
+              utSettings: curUt,
+              chatMeta: curUtMeta,
+              activeApi,
+              proxyAccessPassword: settings.proxyAccessPassword,
+            });
+            if (!generated) return;
+            const latestSession = chatsRef.current.find((c) => c.id === chatWithUser.id);
+            const targetUserMsg = latestSession?.messages.find((m) => m.id === userMsg.id) ?? userMsg;
+            const withThought = saveThoughtVersionOnMessage(targetUserMsg, generated, {
+              keepInContext: !curUt.hideUserThoughts && curUt.keepThoughtInContext,
+            });
+            await handleUpdateSingleMessage(chatWithUser.id, withThought);
+          } catch (err) {
+            console.warn('[UnspokenThoughts] 自动生成玩家想法失败:', err);
+          }
+        })();
+      }
 
       // 运行生成前拦截器（柏宝书补摘/积压拦截/向量召回）
       const intercepted = await runGenerationInterceptors('normal');
@@ -593,7 +788,20 @@ export default function App() {
 
       await runLlmForChat(nextChat, aiMsgId, activeCard);
     },
-    [input, activeCard, activeApi, activeChat, streamingMsgId, settings.userName, persistChat, runLlmForChat, showToast, syncHostWith]
+    [
+      input,
+      activeCard,
+      activeApi,
+      activeChat,
+      activePreset,
+      streamingMsgId,
+      settings,
+      persistChat,
+      runLlmForChat,
+      handleUpdateSingleMessage,
+      showToast,
+      syncHostWith,
+    ]
   );
 
   const handleRegenerate = async (msgId: string) => {
@@ -1092,16 +1300,34 @@ export default function App() {
                   messageIndex={idx}
                   allMessages={activeChat?.messages || []}
                   card={activeCard}
+                  preset={activePreset || null}
                   extraRegexScripts={extraDisplayRegexScripts}
                   userName={settings.userName}
                   userPersona={settings.userPersona}
                   chatVariables={activeChat?.chatVariables || {}}
                   globalVariables={settings.globalVariables}
+                  utSettings={utSettings}
+                  utChatMeta={utChatMeta}
+                  activeApi={activeApi}
+                  proxyAccessPassword={settings.proxyAccessPassword}
                   isStreaming={streamingMsgId === msg.id}
+                  isLatestUserMessage={msg.id === latestUserMsgId}
                   onEdit={handleEditMessage}
                   onDelete={handleDeleteMessage}
                   onRegenerate={msg.role === 'assistant' ? handleRegenerate : undefined}
                   onSandboxAction={handleSandboxAction}
+                  onUpdateMessage={(updatedMsg) =>
+                    activeChat
+                      ? handleUpdateSingleMessage(activeChat.id, updatedMsg)
+                      : Promise.resolve()
+                  }
+                  onToggleFavouriteThought={(messageId) =>
+                    activeChat
+                      ? handleToggleFavouriteThought(activeChat.id, messageId)
+                      : Promise.resolve()
+                  }
+                  onSaveUtSettings={(patch) => handleSaveUtSettings(patch)}
+                  onShowToast={showToast}
                 />
               ))}
               <div ref={chatBottomRef} />
@@ -1200,11 +1426,16 @@ export default function App() {
       {pluginsOpen && (
         <PluginsModal
           hasActiveChat={Boolean(activeChat)}
+          chat={activeChat}
           settings={settings}
           activeApi={activeApi}
           onOpenInspiration={(tab) => {
             setInspirationTab(tab);
             setInspirationOpen(true);
+          }}
+          onOpenUnspokenThoughts={(tab) => {
+            setUnspokenTab(tab);
+            setUnspokenOpen(true);
           }}
           onClose={() => setPluginsOpen(false)}
         />
@@ -1256,6 +1487,43 @@ export default function App() {
           }}
           onShowToast={showToast}
           onClose={() => setInspirationOpen(false)}
+        />
+      )}
+
+      {/* 第三个插件：未说出口的想法 */}
+      {unspokenOpen && (
+        <UnspokenThoughtsModal
+          initialTab={unspokenTab}
+          card={activeCard}
+          chat={activeChat}
+          preset={activePreset || null}
+          settings={settings}
+          activeApi={activeApi}
+          onSaveUtSettings={async (next) => handleSaveUtSettings(next, true)}
+          onSaveUtChatMeta={handleSaveUtChatMeta}
+          onUpdateChatMessages={async (chatId, nextMessages, favourites) => {
+            setChats((prev) =>
+              prev.map((c) => {
+                if (c.id !== chatId) return c;
+                const curMeta = readUtChatMeta(c);
+                const updated: ChatSession = {
+                  ...c,
+                  messages: nextMessages,
+                  chatMetadata: favourites
+                    ? {
+                        ...(c.chatMetadata ?? {}),
+                        [UT_CHAT_META_KEY]: { ...curMeta, favourites },
+                      }
+                    : c.chatMetadata,
+                  updatedAt: Date.now(),
+                };
+                void saveChat(updated);
+                return updated;
+              })
+            );
+          }}
+          onShowToast={showToast}
+          onClose={() => setUnspokenOpen(false)}
         />
       )}
 

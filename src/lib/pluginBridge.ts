@@ -12,6 +12,7 @@ import { scanLorebook } from './lorebook';
 import { streamChatCompletion, fetchAvailableModels } from './llmClient';
 import { substituteMacros, type MacroContext } from './macros';
 import type { ExtensionPromptInjection } from './promptBuilder';
+import { stripThoughtTags } from './unspokenThoughts';
 
 export interface STMessage {
   name: string;
@@ -87,6 +88,15 @@ export const BUILTIN_PLUGINS: BuiltinPluginDescriptor[] = [
     summary:
       '包含「剧情灵感」与「我怎么回」三路推演、单条微调与直接发送，支持跟随主模型或独立第二 API 及省量/均衡/质量三档预算。',
     tags: ['剧情灵感', '我怎么回', '独立API', '三档预算'],
+  },
+  {
+    id: 'pt-unspoken-thoughts',
+    name: '未说出口的想法',
+    version: '6.10.0',
+    author: 'strawberrykitty (Pocket Tavern 移植)',
+    summary:
+      '为角色与玩家自动生成并收纳「未说出口的内心想法」，支持按回复版本切换与重骰想法、我的消息想法、角色档案与 6 步构建助手以及想法日志导入导出。',
+    tags: ['内心独白', '多版本重骰', '我的想法', '想法日志'],
   },
 ];
 
@@ -202,8 +212,11 @@ function getActiveSwipeContent(m: ChatMessage): string {
 }
 
 function toSTMessage(m: ChatMessage, userName: string, cardName: string): STMessage {
-  const activeText = getActiveSwipeContent(m);
-  const swipes = Array.isArray(m.swipes) && m.swipes.length > 0 ? [...m.swipes] : [activeText];
+  const activeText = stripThoughtTags(getActiveSwipeContent(m));
+  const swipes =
+    Array.isArray(m.swipes) && m.swipes.length > 0
+      ? m.swipes.map((s) => stripThoughtTags(s))
+      : [activeText];
   const stMsg: STMessage = {
     name: m.name || (m.role === 'user' ? userName : cardName),
     is_user: m.role === 'user',
@@ -836,7 +849,11 @@ export function syncPluginHostState(next: HostState): void {
   if (next.settings.extensionSettings && typeof next.settings.extensionSettings === 'object') {
     const incoming = next.settings.extensionSettings;
     for (const key of Object.keys(incoming)) {
-      if (!(key in stExtensionSettingsBuffer) || key === 'pt_story_inspiration') {
+      if (
+        !(key in stExtensionSettingsBuffer) ||
+        key === 'pt_story_inspiration' ||
+        key === 'pt_unspoken_thoughts'
+      ) {
         stExtensionSettingsBuffer[key] = deepClone(incoming[key]);
       }
     }
