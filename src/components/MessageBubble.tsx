@@ -42,6 +42,64 @@ marked.setOptions({
   gfm: true,
 });
 
+const SKIP_TAGS = new Set(['CODE', 'PRE', 'A', 'SCRIPT', 'STYLE', 'Q', 'SUMMARY']);
+const HIGHLIGHT_RE = /(“[^”\n]+”|「[^」\n]+」|"[^"\n]+")|(（[^）\n]+）|\([^)\n]+\))/g;
+
+function highlightDialogueAndTone(sanitizedHtml: string): string {
+  if (typeof document === 'undefined') return sanitizedHtml;
+  const root = document.createElement('div');
+  root.innerHTML = sanitizedHtml;
+
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const textNodes: Text[] = [];
+  let node: Node | null;
+  while ((node = walker.nextNode())) {
+    let parent = node.parentElement;
+    let skip = false;
+    while (parent && parent !== root) {
+      if (SKIP_TAGS.has(parent.tagName)) {
+        skip = true;
+        break;
+      }
+      parent = parent.parentElement;
+    }
+    if (!skip && node.nodeValue && HIGHLIGHT_RE.test(node.nodeValue)) {
+      textNodes.push(node as Text);
+    }
+    HIGHLIGHT_RE.lastIndex = 0;
+  }
+
+  for (const tNode of textNodes) {
+    const text = tNode.nodeValue || '';
+    const frag = document.createDocumentFragment();
+    let lastIndex = 0;
+    HIGHLIGHT_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = HIGHLIGHT_RE.exec(text)) !== null) {
+      if (m.index > lastIndex) {
+        frag.appendChild(document.createTextNode(text.slice(lastIndex, m.index)));
+      }
+      if (m[1]) {
+        const qEl = document.createElement('q');
+        qEl.textContent = m[1];
+        frag.appendChild(qEl);
+      } else if (m[2]) {
+        const spanEl = document.createElement('span');
+        spanEl.className = 'tav-tone';
+        spanEl.textContent = m[2];
+        frag.appendChild(spanEl);
+      }
+      lastIndex = m.index + m[0].length;
+    }
+    if (lastIndex < text.length) {
+      frag.appendChild(document.createTextNode(text.slice(lastIndex)));
+    }
+    tNode.parentNode?.replaceChild(frag, tNode);
+  }
+
+  return root.innerHTML;
+}
+
 export function MessageBubble({
   message,
   messageIndex,
@@ -155,19 +213,19 @@ export function MessageBubble({
   return (
     <div className="group flex gap-3.5 px-4 py-5 sm:px-6">
       {/* 头像 */}
-      <div className="shrink-0 pt-0.5">
+      <div className={`shrink-0 pt-0.5 ${isUser ? 'tav-user-avatar' : 'tav-avatar'}`}>
         {isUser ? (
-          <div className="flex h-8 w-8 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#EFECE6] text-xs font-semibold text-[#18181B]">
+          <div className="flex h-8 w-8 items-center justify-center rounded-full border border-[#256E34]/25 bg-white/60 text-xs font-semibold text-[#164620]">
             {(userName || '我').slice(0, 1)}
           </div>
         ) : card.avatarDataUrl ? (
           <img
             src={card.avatarDataUrl}
             alt={card.name}
-            className="h-8 w-8 rounded-full border border-[#E2DFD7] object-cover"
+            className="h-8 w-8 rounded-full object-cover"
           />
         ) : (
-          <div className="flex h-8 w-8 items-center justify-center rounded-full border border-[#E2DFD7] bg-[#EFECE6] text-xs font-semibold text-[#18181B]">
+          <div className="flex h-8 w-8 items-center justify-center rounded-full border border-[#256E34]/25 bg-white/60 text-xs font-semibold text-[#164620]">
             {card.name.slice(0, 1)}
           </div>
         )}
@@ -175,18 +233,22 @@ export function MessageBubble({
 
       {/* 主体 */}
       <div className="min-w-0 flex-1">
-        <div className="mb-1.5 flex w-full flex-wrap items-center justify-between gap-2">
+        <div
+          className={`mb-1.5 flex w-full flex-wrap items-center justify-between gap-2 ${
+            isUser ? 'tav-user-bubble-header' : 'tav-bubble-header'
+          }`}
+        >
           <div className="flex items-center gap-2">
-            <span className="text-[13px] font-semibold text-[#18181B]">
+            <span className="tav-speaker-name">
               {isUser ? userName || '旅人' : card.name}
             </span>
-            <span className="text-[11px] text-[#A1A1AA]">#{messageIndex}</span>
+            <span className="text-[11px] text-[#4e7a57]/75">#{messageIndex}</span>
             {swipeCount > 1 && (
-              <div className="flex items-center gap-0.5 rounded-full border border-[#E4E2DC] bg-white/90 px-1.5 py-0.5 text-xs text-[#3F3F46]">
+              <div className="flex items-center gap-0.5 rounded-full border border-[#256E34]/20 bg-white/60 px-1.5 py-0.5 text-xs text-[#256E34]">
                 <button
                   type="button"
                   onClick={() => onSwipe(message.id, -1)}
-                  className="rounded-full p-0.5 hover:bg-[#F3F2EE]"
+                  className="rounded-full p-0.5 hover:bg-[#256E34]/10"
                   title="上一页"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" />
@@ -197,7 +259,7 @@ export function MessageBubble({
                 <button
                   type="button"
                   onClick={() => onSwipe(message.id, 1)}
-                  className="rounded-full p-0.5 hover:bg-[#F3F2EE]"
+                  className="rounded-full p-0.5 hover:bg-[#256E34]/10"
                   title="下一页"
                 >
                   <ChevronRight className="h-3.5 w-3.5" />
@@ -214,8 +276,8 @@ export function MessageBubble({
                 onClick={() => setShowRaw((v) => !v)}
                 className={`rounded-lg p-1.5 text-xs transition ${
                   showRaw
-                    ? 'border border-[#D5D1C8] bg-[#EAE6DD] text-[#18181B]'
-                    : 'text-[#71717A] hover:bg-[#EFECE6] hover:text-[#18181B]'
+                    ? 'border border-[#256E34]/25 bg-[#256E34]/10 text-[#164620]'
+                    : 'text-[#4e7a57] hover:bg-[#256E34]/10 hover:text-[#164620]'
                 }`}
                 title={showRaw ? '切回渲染视图' : '查看原始文本'}
               >
@@ -224,15 +286,15 @@ export function MessageBubble({
               <button
                 type="button"
                 onClick={handleCopy}
-                className="rounded-lg p-1.5 text-[#71717A] transition hover:bg-[#EFECE6] hover:text-[#18181B]"
+                className="rounded-lg p-1.5 text-[#4e7a57] transition hover:bg-[#256E34]/10 hover:text-[#164620]"
                 title="复制原文"
               >
-                {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                {copied ? <Check className="h-3.5 w-3.5 text-[#256E34]" /> : <Copy className="h-3.5 w-3.5" />}
               </button>
               <button
                 type="button"
                 onClick={startEdit}
-                className="rounded-lg p-1.5 text-[#71717A] transition hover:bg-[#EFECE6] hover:text-[#18181B]"
+                className="rounded-lg p-1.5 text-[#4e7a57] transition hover:bg-[#256E34]/10 hover:text-[#164620]"
                 title="编辑消息"
               >
                 <Edit3 className="h-3.5 w-3.5" />
@@ -241,7 +303,7 @@ export function MessageBubble({
                 <button
                   type="button"
                   onClick={() => onRegenerate(message.id)}
-                  className="rounded-lg p-1.5 text-[#71717A] transition hover:bg-[#EFECE6] hover:text-[#18181B]"
+                  className="rounded-lg p-1.5 text-[#4e7a57] transition hover:bg-[#256E34]/10 hover:text-[#164620]"
                   title="重新生成 / 新建分支"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
@@ -250,7 +312,7 @@ export function MessageBubble({
               <button
                 type="button"
                 onClick={() => onDelete(message.id)}
-                className="rounded-lg p-1.5 text-[#71717A] transition hover:bg-rose-50 hover:text-rose-600"
+                className="rounded-lg p-1.5 text-[#4e7a57] transition hover:bg-rose-50 hover:text-rose-600"
                 title="删除此消息"
               >
                 <Trash2 className="h-3.5 w-3.5" />
@@ -261,18 +323,18 @@ export function MessageBubble({
 
         {/* 深度思考折叠 */}
         {message.reasoning && (
-          <div className="mb-2.5 w-full rounded-xl border border-[#E6E4DE] bg-[#F5F4F0]">
+          <div className="mb-2.5 w-full rounded-xl border border-[#256E34]/15 bg-white/50">
             <button
               type="button"
               onClick={() => setReasoningOpen((v) => !v)}
-              className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-[#52525B] hover:text-[#18181B]"
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-[#4e7a57] hover:text-[#164620]"
             >
-              <Brain className="h-3.5 w-3.5 text-[#52525B]" />
+              <Brain className="h-3.5 w-3.5" />
               <span>思考过程（{message.reasoning.length} 字）</span>
               <span className="ml-auto text-[11px]">{reasoningOpen ? '收起' : '展开'}</span>
             </button>
             {reasoningOpen && (
-              <div className="border-t border-[#E6E4DE] px-3 py-2.5 text-xs leading-relaxed whitespace-pre-wrap text-[#52525B]">
+              <div className="border-t border-[#256E34]/12 px-3 py-2.5 text-xs leading-relaxed whitespace-pre-wrap text-[#4e7a57]">
                 {message.reasoning}
               </div>
             )}
@@ -286,62 +348,65 @@ export function MessageBubble({
               value={editDraft}
               onChange={(e) => setEditDraft(e.target.value)}
               rows={6}
-              className="w-full rounded-xl border border-[#D4D1C7] bg-white p-3 text-sm text-[#18181B] focus:border-[#78716C] focus:outline-none"
+              className="w-full rounded-xl border border-[#256E34]/25 bg-white/85 p-3 text-sm text-[#164620] focus:border-[#256E34]/50 focus:outline-none"
             />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setIsEditing(false)}
-                className="flex items-center gap-1 rounded-lg border border-[#E4E2DC] bg-transparent px-3 py-1.5 text-xs text-[#52525B] hover:bg-[#F3F2EE]"
+                className="flex items-center gap-1 rounded-lg border border-[#256E34]/20 bg-transparent px-3 py-1.5 text-xs text-[#4e7a57] hover:bg-[#256E34]/10"
               >
                 <X className="h-3.5 w-3.5" /> 取消
               </button>
               <button
                 type="button"
                 onClick={saveEdit}
-                className="flex items-center gap-1 rounded-lg border border-[#D5D1C8] bg-transparent px-3 py-1.5 text-xs font-medium text-[#18181B] hover:bg-[#EFECE6]"
+                className="flex items-center gap-1 rounded-lg border border-[#256E34]/30 bg-transparent px-3 py-1.5 text-xs font-medium text-[#164620] hover:bg-[#256E34]/10"
               >
                 <Check className="h-3.5 w-3.5" /> 保存修改
               </button>
             </div>
           </div>
         ) : showRaw ? (
-          <pre className="w-full overflow-x-auto rounded-xl border border-[#E6E4DE] bg-[#F5F4F0] p-3 text-xs leading-relaxed whitespace-pre-wrap text-[#27272A]">
+          <pre className="w-full overflow-x-auto rounded-xl border border-[#256E34]/15 bg-white/60 p-3 text-xs leading-relaxed whitespace-pre-wrap text-[#164620]">
             {activeText}
           </pre>
         ) : (
-          <div className="w-full">
-            <div
-              className={`space-y-2 text-[15px] ${
-                isUser
-                  ? 'rounded-2xl border border-[#E8E5DD] bg-[#F2F0EA] px-4 py-3 text-[#18181B]'
-                  : 'text-[#27272A]'
-              }`}
-            >
-              {segments.map((seg, idx) =>
-                seg.type === 'html-sandbox' ? (
-                  <SandboxFrame
-                    key={`${message.id}-sb-${idx}`}
-                    html={seg.content}
-                    snapshot={sandboxSnapshot}
-                    onAction={onSandboxAction}
-                  />
-                ) : (
-                  <div
-                    key={`${message.id}-md-${idx}`}
-                    className="prose-tavern break-words"
-                    dangerouslySetInnerHTML={{
-                      __html: DOMPurify.sanitize(marked.parse(seg.content) as string, {
-                        ADD_TAGS: ['details', 'summary'],
-                        ADD_ATTR: ['open'],
-                      }),
-                    }}
-                  />
-                )
-              )}
-              {isStreaming && !activeText && (
-                <span className="inline-block h-4 w-2 animate-pulse rounded bg-[#78716C]/40" />
-              )}
+          <div className={`w-full ${isUser ? 'tav-user-bubble' : 'tav-bubble'}`}>
+            <div className={isUser ? 'tav-user-bubble-content' : 'tav-bubble-content'}>
+              <div
+                className={`space-y-2 ${
+                  isUser ? 'tav-user-bubble-content-body' : 'tav-bubble-content-body'
+                }`}
+              >
+                {segments.map((seg, idx) => {
+                  if (seg.type === 'html-sandbox') {
+                    return (
+                      <SandboxFrame
+                        key={`${message.id}-sb-${idx}`}
+                        html={seg.content}
+                        snapshot={sandboxSnapshot}
+                        onAction={onSandboxAction}
+                      />
+                    );
+                  }
+                  const cleanHtml = DOMPurify.sanitize(marked.parse(seg.content) as string, {
+                    ADD_TAGS: ['details', 'summary', 'q'],
+                    ADD_ATTR: ['open', 'class'],
+                  });
+                  const highlightedHtml = highlightDialogueAndTone(cleanHtml);
+                  return (
+                    <div
+                      key={`${message.id}-md-${idx}`}
+                      className="tav-message-content prose-tavern break-words"
+                      dangerouslySetInnerHTML={{ __html: highlightedHtml }}
+                    />
+                  );
+                })}
+                {isStreaming && !activeText && (
+                  <span className="inline-block h-4 w-2 animate-pulse rounded bg-[#256E34]/40" />
+                )}
+              </div>
             </div>
           </div>
         )}
