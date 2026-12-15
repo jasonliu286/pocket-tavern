@@ -5,10 +5,12 @@ import type {
   CharacterCard,
   ChatSession,
   PresetProfile,
+  RegexScript,
+  Worldbook,
 } from '../types/tavern';
 
 const DB_NAME = 'pocket_tavern_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export const DEFAULT_API_PROFILES: ApiProfile[] = [
   {
@@ -118,6 +120,12 @@ function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains('kv')) {
         db.createObjectStore('kv', { keyPath: 'key' });
       }
+      if (!db.objectStoreNames.contains('worldbooks')) {
+        db.createObjectStore('worldbooks', { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains('regexScripts')) {
+        db.createObjectStore('regexScripts', { keyPath: 'id' });
+      }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -171,6 +179,45 @@ export async function deleteChat(chatId: string): Promise<void> {
   await withStore('chats', 'readwrite', (s) => s.delete(chatId));
 }
 
+export async function getAllWorldbooks(): Promise<Worldbook[]> {
+  const list = await withStore<Worldbook[]>('worldbooks', 'readonly', (s) => s.getAll());
+  return (list || []).sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export async function saveWorldbook(wb: Worldbook): Promise<void> {
+  await withStore('worldbooks', 'readwrite', (s) => s.put({ ...wb, updatedAt: Date.now() }));
+}
+
+export async function deleteWorldbook(id: string): Promise<void> {
+  await withStore('worldbooks', 'readwrite', (s) => s.delete(id));
+}
+
+export async function getAllGlobalRegexScripts(): Promise<RegexScript[]> {
+  const list = await withStore<RegexScript[]>('regexScripts', 'readonly', (s) => s.getAll());
+  return list || [];
+}
+
+export async function saveGlobalRegexScript(script: RegexScript): Promise<void> {
+  await withStore('regexScripts', 'readwrite', (s) => s.put(script));
+}
+
+export async function saveGlobalRegexScriptsBatch(scripts: RegexScript[]): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction('regexScripts', 'readwrite');
+  const store = tx.objectStore('regexScripts');
+  for (const s of scripts) {
+    store.put(s);
+  }
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function deleteGlobalRegexScript(id: string): Promise<void> {
+  await withStore('regexScripts', 'readwrite', (s) => s.delete(id));
+}
+
 export async function loadSettings(): Promise<AppSettings> {
   const row = await withStore<{ key: string; value: AppSettings } | undefined>(
     'kv',
@@ -192,17 +239,21 @@ export async function saveSettings(settings: AppSettings): Promise<void> {
 }
 
 export async function exportFullBackup(): Promise<BackupBundle> {
-  const [cards, chats, settings] = await Promise.all([
+  const [cards, chats, worldbooks, regexScripts, settings] = await Promise.all([
     getAllCards(),
     getAllChats(),
+    getAllWorldbooks(),
+    getAllGlobalRegexScripts(),
     loadSettings(),
   ]);
   return {
-    version: 1,
+    version: 2,
     app: 'pocket-tavern',
     exportedAt: Date.now(),
     cards,
     chats,
+    worldbooks,
+    regexScripts,
     settings,
   };
 }
@@ -210,19 +261,23 @@ export async function exportFullBackup(): Promise<BackupBundle> {
 export async function importFullBackup(
   bundle: BackupBundle,
   mode: 'merge' | 'replace' = 'merge'
-): Promise<{ cardsCount: number; chatsCount: number }> {
+): Promise<{ cardsCount: number; chatsCount: number; worldbooksCount: number; regexCount: number }> {
   if (!bundle || bundle.app !== 'pocket-tavern' || !Array.isArray(bundle.cards)) {
     throw new Error('备份文件格式不正确，无法导入');
   }
   const db = await openDb();
-  const tx = db.transaction(['cards', 'chats', 'kv'], 'readwrite');
+  const tx = db.transaction(['cards', 'chats', 'worldbooks', 'regexScripts', 'kv'], 'readwrite');
   const cardStore = tx.objectStore('cards');
   const chatStore = tx.objectStore('chats');
+  const wbStore = tx.objectStore('worldbooks');
+  const rxStore = tx.objectStore('regexScripts');
   const kvStore = tx.objectStore('kv');
 
   if (mode === 'replace') {
     cardStore.clear();
     chatStore.clear();
+    wbStore.clear();
+    rxStore.clear();
   }
 
   for (const card of bundle.cards) {
@@ -230,6 +285,12 @@ export async function importFullBackup(
   }
   for (const chat of bundle.chats || []) {
     chatStore.put(chat);
+  }
+  for (const wb of bundle.worldbooks || []) {
+    wbStore.put(wb);
+  }
+  for (const rx of bundle.regexScripts || []) {
+    rxStore.put(rx);
   }
   if (bundle.settings) {
     kvStore.put({ key: 'settings', value: bundle.settings });
@@ -243,5 +304,7 @@ export async function importFullBackup(
   return {
     cardsCount: bundle.cards.length,
     chatsCount: (bundle.chats || []).length,
+    worldbooksCount: (bundle.worldbooks || []).length,
+    regexCount: (bundle.regexScripts || []).length,
   };
 }

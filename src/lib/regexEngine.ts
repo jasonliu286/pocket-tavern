@@ -44,9 +44,8 @@ export function applyRegexScripts(
     }
 
     if (options.mode === 'prompt') {
-      // 发送给 AI 时：只跑 promptOnly=true，或者既非 markdownOnly 也非 promptOnly 的常规规则
+      // 发送给 AI 时：执行 promptOnly=true，或两者皆为 false（通用正则）
       if (script.markdownOnly && !script.promptOnly) continue;
-      if (!script.promptOnly) continue;
     } else {
       // 界面渲染时：跳过纯 promptOnly 规则
       if (script.promptOnly && !script.markdownOnly) continue;

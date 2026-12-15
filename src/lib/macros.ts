@@ -2,6 +2,8 @@ export interface MacroContext {
   userName: string;
   charName: string;
   userPersona?: string;
+  lastUserMessage?: string;
+  lastCharMessage?: string;
   chatVariables: Record<string, unknown>;
   globalVariables: Record<string, unknown>;
   mvuStatData?: Record<string, unknown>;
@@ -32,12 +34,78 @@ function formatVarValue(val: unknown): string {
   }
 }
 
+/**
+ * 解析支持嵌套 {{...}} 与换行的 {{setvar::key::value}} / {{setglobalvar::key::value}}
+ */
+function processSetVarMacros(input: string, ctx: MacroContext): string {
+  let out = '';
+  let idx = 0;
+
+  while (idx < input.length) {
+    const rest = input.slice(idx);
+    const match = rest.match(/^\{\{(setvar|setglobalvar)::/i);
+    if (!match) {
+      const nextOpen = input.indexOf('{{', idx + 1);
+      if (nextOpen < 0) {
+        out += input.slice(idx);
+        break;
+      }
+      out += input.slice(idx, nextOpen);
+      idx = nextOpen;
+      continue;
+    }
+
+    const kind = match[1].toLowerCase();
+    const bodyStart = idx + match[0].length;
+    let depth = 1;
+    let cursor = bodyStart;
+    while (cursor < input.length && depth > 0) {
+      if (input[cursor] === '{' && input[cursor + 1] === '{') {
+        depth++;
+        cursor += 2;
+      } else if (input[cursor] === '}' && input[cursor + 1] === '}') {
+        depth--;
+        if (depth === 0) break;
+        cursor += 2;
+      } else {
+        cursor++;
+      }
+    }
+
+    if (depth !== 0) {
+      // 未闭合则原样保留
+      out += input.slice(idx, idx + 2);
+      idx += 2;
+      continue;
+    }
+
+    const body = input.slice(bodyStart, cursor);
+    const sep = body.indexOf('::');
+    if (sep >= 0) {
+      const key = body.slice(0, sep).trim();
+      const rawVal = body.slice(sep + 2);
+      const resolvedVal = substituteMacros(rawVal, ctx);
+      if (kind === 'setglobalvar') {
+        ctx.globalVariables[key] = resolvedVal;
+      } else {
+        ctx.chatVariables[key] = resolvedVal;
+      }
+    }
+    idx = cursor + 2;
+  }
+
+  return out;
+}
+
 export function substituteMacros(input: string, ctx: MacroContext): string {
   if (!input || !input.includes('{{')) return input;
 
   let out = input;
 
-  // 基础静态宏
+  // 1. 移除酒馆注释宏 {{// ... }}
+  out = out.replace(/\{\{\/\/[\s\S]*?\}\}/g, '');
+
+  // 2. 基础静态与上下文宏
   const now = new Date();
   const dateStr = now.toLocaleDateString('zh-CN');
   const timeStr = now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
@@ -47,18 +115,25 @@ export function substituteMacros(input: string, ctx: MacroContext): string {
     .replace(/\{\{user\}\}/gi, ctx.userName || '旅人')
     .replace(/\{\{char\}\}/gi, ctx.charName || '角色')
     .replace(/\{\{persona\}\}/gi, ctx.userPersona || '')
+    .replace(/\{\{lastUserMessage\}\}/gi, ctx.lastUserMessage || '')
+    .replace(/\{\{lastCharMessage\}\}/gi, ctx.lastCharMessage || '')
     .replace(/\{\{date\}\}/gi, dateStr)
     .replace(/\{\{time\}\}/gi, timeStr)
     .replace(/\{\{weekday\}\}/gi, weekdays[now.getDay()]);
 
-  // {{random::a::b::c}} / {{pick::a::b::c}}
+  // 3. 先处理带嵌套保护的 {{setvar::key::val}}
+  if (/\{\{(?:setvar|setglobalvar)::/i.test(out)) {
+    out = processSetVarMacros(out, ctx);
+  }
+
+  // 4. {{random::a::b::c}} / {{pick::a::b::c}}
   out = out.replace(/\{\{(?:random|pick)::([^}]+)\}\}/gi, (_, body: string) => {
     const items = body.split('::');
     if (!items.length) return '';
     return items[Math.floor(Math.random() * items.length)] ?? '';
   });
 
-  // {{roll:1d20}}
+  // 5. {{roll:1d20}}
   out = out.replace(/\{\{roll[:：](\d+)d(\d+)\}\}/gi, (_, countStr: string, sidesStr: string) => {
     const count = Math.min(100, Math.max(1, Number(countStr) || 1));
     const sides = Math.max(2, Number(sidesStr) || 6);
@@ -69,13 +144,7 @@ export function substituteMacros(input: string, ctx: MacroContext): string {
     return String(total);
   });
 
-  // {{setvar::key::val}}
-  out = out.replace(/\{\{setvar::([^:}]+)::([^}]*)\}\}/gi, (_, key: string, val: string) => {
-    ctx.chatVariables[key.trim()] = val;
-    return '';
-  });
-
-  // {{addvar::key::delta}}
+  // 6. {{addvar::key::delta}}
   out = out.replace(/\{\{addvar::([^:}]+)::([^}]*)\}\}/gi, (_, key: string, delta: string) => {
     const k = key.trim();
     const cur = Number(ctx.chatVariables[k] ?? 0);
@@ -88,7 +157,7 @@ export function substituteMacros(input: string, ctx: MacroContext): string {
     return '';
   });
 
-  // {{getvar::key}} / {{getglobalvar::key}}
+  // 7. {{getvar::key}} / {{getglobalvar::key}}
   out = out.replace(/\{\{getvar::([^}]+)\}\}/gi, (_, key: string) => {
     return formatVarValue(ctx.chatVariables[key.trim()]);
   });
@@ -96,7 +165,7 @@ export function substituteMacros(input: string, ctx: MacroContext): string {
     return formatVarValue(ctx.globalVariables[key.trim()]);
   });
 
-  // {{get_message_variable::stat_data.xxx}} / {{format_message_variable::stat_data}}
+  // 8. {{get_message_variable::stat_data.xxx}} / {{format_message_variable::stat_data}}
   out = out.replace(/\{\{(?:get|format)_message_variable::([^}]+)\}\}/gi, (_, rawPath: string) => {
     const path = rawPath.trim();
     if (path === 'stat_data') {
@@ -110,7 +179,7 @@ export function substituteMacros(input: string, ctx: MacroContext): string {
     return formatVarValue(getByPath(ctx.chatVariables, path));
   });
 
-  // {{stat_data}} / {{stat_data.xxx}}
+  // 9. {{stat_data}} / {{stat_data.xxx}}
   out = out.replace(/\{\{stat_data(?:\.([^}]+))?\}\}/gi, (_, subPath?: string) => {
     if (!subPath) return formatVarValue(ctx.mvuStatData || {});
     return formatVarValue(getByPath(ctx.mvuStatData, subPath.trim()));

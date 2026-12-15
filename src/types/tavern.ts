@@ -39,6 +39,14 @@ export interface LorebookEntry {
   [key: string]: unknown;
 }
 
+export interface Worldbook {
+  id: string;
+  name: string;
+  entries: LorebookEntry[];
+  importedAt: number;
+  updatedAt: number;
+}
+
 export interface TavernHelperScript {
   id?: string;
   name: string;
@@ -76,6 +84,7 @@ export interface CharacterCard {
   tags: string[];
   alternate_greetings: string[];
   character_book?: CharacterBook;
+  attachedWorldbookIds?: string[];
   regex_scripts: RegexScript[];
   tavern_helper?: {
     scripts?: TavernHelperScript[];
@@ -115,6 +124,7 @@ export interface ChatSession {
   title: string;
   messages: ChatMessage[];
   chatVariables: Record<string, unknown>;
+  attachedWorldbookIds?: string[];
   createdAt: number;
   updatedAt: number;
 }
@@ -141,6 +151,20 @@ export interface ApiProfile {
   geminiDisableSafety: boolean;
 }
 
+export interface PresetPromptItem {
+  identifier: string;
+  name: string;
+  enabled: boolean;
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+  marker?: boolean;
+  system_prompt?: boolean;
+  injection_position?: number; // 0 = relative, 1 = absolute (in-chat depth)
+  injection_depth?: number;
+  injection_order?: number;
+  forbid_overrides?: boolean;
+}
+
 export interface PresetProfile {
   id: string;
   name: string;
@@ -148,6 +172,20 @@ export interface PresetProfile {
   postHistoryPrompt: string;
   assistantPrefill?: string;
   injectCharFields: boolean;
+  // 完整 SillyTavern 对话预设支持
+  isSillyTavernPreset?: boolean;
+  prompts?: PresetPromptItem[];
+  regexScripts?: RegexScript[];
+  sampling?: {
+    temperature?: number;
+    topP?: number;
+    maxTokens?: number;
+    contextLimit?: number;
+  };
+  newChatPrompt?: string;
+  wiFormat?: string;
+  scenarioFormat?: string;
+  personalityFormat?: string;
 }
 
 export interface AppSettings {
@@ -162,11 +200,13 @@ export interface AppSettings {
 }
 
 export interface BackupBundle {
-  version: 1;
+  version: number;
   app: 'pocket-tavern';
   exportedAt: number;
   cards: CharacterCard[];
   chats: ChatSession[];
+  worldbooks?: Worldbook[];
+  regexScripts?: RegexScript[];
   settings: AppSettings;
 }
 

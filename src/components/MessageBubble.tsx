@@ -13,7 +13,7 @@ import {
   Check,
   X,
 } from 'lucide-react';
-import type { CharacterCard, ChatMessage } from '../types/tavern';
+import type { CharacterCard, ChatMessage, RegexScript } from '../types/tavern';
 import { applyRegexScripts } from '../lib/regexEngine';
 import { substituteMacros, type MacroContext } from '../lib/macros';
 import { splitMessageIntoSegments, type SandboxSnapshot } from '../lib/sandboxBridge';
@@ -24,6 +24,7 @@ interface MessageBubbleProps {
   messageIndex: number;
   allMessages: ChatMessage[];
   card: CharacterCard;
+  extraRegexScripts?: RegexScript[];
   userName: string;
   userPersona: string;
   chatVariables: Record<string, unknown>;
@@ -46,6 +47,7 @@ export function MessageBubble({
   messageIndex,
   allMessages,
   card,
+  extraRegexScripts = [],
   userName,
   userPersona,
   chatVariables,
@@ -81,10 +83,15 @@ export function MessageBubble({
     [userName, card.name, userPersona, chatVariables, globalVariables, message.mvuData]
   );
 
+  const mergedRegexScripts = useMemo(
+    () => [...extraRegexScripts, ...card.regex_scripts],
+    [extraRegexScripts, card.regex_scripts]
+  );
+
   const displayText = useMemo(() => {
     if (showRaw) return activeText;
     let sourceText = activeText;
-    const hasStatusPlaceholderRegex = card.regex_scripts.some(
+    const hasStatusPlaceholderRegex = mergedRegexScripts.some(
       (r) => !r.disabled && r.findRegex.includes('StatusPlaceHolderImpl')
     );
     if (
@@ -98,14 +105,14 @@ export function MessageBubble({
     ) {
       sourceText = `${sourceText}\n<StatusPlaceHolderImpl/>`;
     }
-    const afterRegex = applyRegexScripts(sourceText, card.regex_scripts, {
+    const afterRegex = applyRegexScripts(sourceText, mergedRegexScripts, {
       placement: isUser ? 1 : 2,
       mode: 'display',
       depth: Math.max(0, allMessages.length - 1 - messageIndex),
       macroCtx,
     });
     return substituteMacros(afterRegex, macroCtx);
-  }, [showRaw, activeText, card.regex_scripts, isUser, isStreaming, allMessages.length, messageIndex, macroCtx]);
+  }, [showRaw, activeText, mergedRegexScripts, isUser, isStreaming, allMessages.length, messageIndex, macroCtx]);
 
   const segments = useMemo(() => {
     if (showRaw) return [];

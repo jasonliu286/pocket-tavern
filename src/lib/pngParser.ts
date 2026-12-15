@@ -147,7 +147,7 @@ async function createAvatarThumbnail(file: Blob): Promise<string> {
   });
 }
 
-function normalizeLorebook(rawBook: unknown): CharacterBook | undefined {
+export function normalizeLorebook(rawBook: unknown): CharacterBook | undefined {
   if (!rawBook || typeof rawBook !== 'object') return undefined;
   const book = rawBook as Record<string, unknown>;
   let rawEntries: unknown[] = [];
@@ -194,7 +194,7 @@ function normalizeLorebook(rawBook: unknown): CharacterBook | undefined {
   };
 }
 
-function normalizeRegexScripts(raw: unknown): RegexScript[] {
+export function normalizeRegexScripts(raw: unknown): RegexScript[] {
   if (!Array.isArray(raw)) return [];
   return raw
     .filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')

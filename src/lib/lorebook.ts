@@ -106,18 +106,19 @@ export function scanLorebook(
     return { beforeChar: [], afterChar: [], atDepth: [], activatedTitles: [] };
   }
 
-  const activatedIds = new Set<string | number>();
+  const activatedIndices = new Set<number>();
   const activatedEntries: LorebookEntry[] = [];
   let currentScanText = recentMessagesText;
 
-  // 最多 3 轮递归扫描
+  // 最多 3 轮递归扫描（按数组下标去重，避免多本世界书合并时 entry.id 冲突）
   for (let pass = 0; pass < 3; pass++) {
     let addedText = '';
-    for (const entry of entries) {
-      if (activatedIds.has(entry.id)) continue;
+    for (let idx = 0; idx < entries.length; idx++) {
+      if (activatedIndices.has(idx)) continue;
+      const entry = entries[idx];
       if (pass > 0 && entry.extensions?.exclude_recursion) continue;
       if (isEntryTriggered(entry, currentScanText)) {
-        activatedIds.add(entry.id);
+        activatedIndices.add(idx);
         activatedEntries.push(entry);
         if (!entry.extensions?.prevent_recursion && entry.content) {
           addedText += '\n' + entry.content;

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   Bot,
-  FileSearch,
   ImagePlus,
+  Layers,
   Menu,
   MessageSquarePlus,
   Send,
@@ -18,17 +19,26 @@ import type {
   ChatMessage,
   ChatSession,
   PromptPreviewMessage,
+  RegexScript,
+  Worldbook,
 } from './types/tavern';
 import {
   createDefaultSettings,
   deleteCard,
   deleteChat,
+  deleteGlobalRegexScript,
+  deleteWorldbook,
   getAllCards,
   getAllChats,
+  getAllGlobalRegexScripts,
+  getAllWorldbooks,
   loadSettings,
   saveCard,
   saveChat,
+  saveGlobalRegexScript,
+  saveGlobalRegexScriptsBatch,
   saveSettings,
+  saveWorldbook,
 } from './lib/db';
 import { parseCharacterFile } from './lib/pngParser';
 import { applyMvuUpdateFromText, getLatestMvuData, initializeMvuData } from './lib/mvuEngine';
@@ -37,6 +47,7 @@ import { streamChatCompletion } from './lib/llmClient';
 import { MessageBubble } from './components/MessageBubble';
 import { SettingsModal } from './components/SettingsModal';
 import { CardInspectorModal } from './components/CardInspectorModal';
+import { ResourceLibraryModal } from './components/ResourceLibraryModal';
 import type { SandboxActionEvent } from './components/SandboxFrame';
 
 function createSessionForCard(card: CharacterCard): ChatSession {
@@ -64,6 +75,7 @@ function createSessionForCard(card: CharacterCard): ChatSession {
     title: `${card.name} · ${new Date(now).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`,
     messages,
     chatVariables: {},
+    attachedWorldbookIds: card.attachedWorldbookIds ? [...card.attachedWorldbookIds] : [],
     createdAt: now,
     updatedAt: now,
   };
@@ -72,6 +84,8 @@ function createSessionForCard(card: CharacterCard): ChatSession {
 export default function App() {
   const [cards, setCards] = useState<CharacterCard[]>([]);
   const [chats, setChats] = useState<ChatSession[]>([]);
+  const [worldbooks, setWorldbooks] = useState<Worldbook[]>([]);
+  const [globalRegexScripts, setGlobalRegexScripts] = useState<RegexScript[]>([]);
   const [settings, setSettings] = useState<AppSettings>(() => createDefaultSettings());
   const [activeCardId, setActiveCardId] = useState<string>('');
   const [activeChatId, setActiveChatId] = useState<string>('');
@@ -79,6 +93,9 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<'info' | 'lore' | 'regex' | 'mvu' | 'prompt'>('lore');
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [libraryTab, setLibraryTab] = useState<'presets' | 'worldbooks' | 'regex'>('presets');
   const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
   const [toast, setToast] = useState<string>('');
   const [lastPromptPreview, setLastPromptPreview] = useState<PromptPreviewMessage[]>([]);
@@ -94,13 +111,17 @@ export default function App() {
   }, []);
 
   const reloadAll = useCallback(async () => {
-    const [loadedCards, loadedChats, loadedSettings] = await Promise.all([
+    const [loadedCards, loadedChats, loadedWbs, loadedRx, loadedSettings] = await Promise.all([
       getAllCards(),
       getAllChats(),
+      getAllWorldbooks(),
+      getAllGlobalRegexScripts(),
       loadSettings(),
     ]);
     setCards(loadedCards);
     setChats(loadedChats);
+    setWorldbooks(loadedWbs);
+    setGlobalRegexScripts(loadedRx);
     setSettings(loadedSettings);
     if (loadedCards.length > 0) {
       setActiveCardId((prev) =>
@@ -144,6 +165,21 @@ export default function App() {
     () =>
       settings.presets.find((p) => p.id === settings.activePresetId) || settings.presets[0],
     [settings]
+  );
+
+  const attachedWorldbookIds = useMemo(() => {
+    if (activeChat?.attachedWorldbookIds) return activeChat.attachedWorldbookIds;
+    return activeCard?.attachedWorldbookIds || [];
+  }, [activeChat, activeCard]);
+
+  const attachedWorldbooks = useMemo(
+    () => worldbooks.filter((w) => attachedWorldbookIds.includes(w.id)),
+    [worldbooks, attachedWorldbookIds]
+  );
+
+  const extraDisplayRegexScripts = useMemo(
+    () => [...globalRegexScripts, ...(activePreset?.regexScripts || [])],
+    [globalRegexScripts, activePreset]
   );
 
   const persistChat = useCallback(async (updated: ChatSession) => {
@@ -233,6 +269,8 @@ export default function App() {
 
       const historyBefore = baseChat.messages.slice(0, targetIdx);
       const prevMvu = getLatestMvuData(historyBefore);
+      const chatWbIds = baseChat.attachedWorldbookIds ?? card.attachedWorldbookIds ?? [];
+      const extraWbs = worldbooks.filter((w) => chatWbIds.includes(w.id));
 
       const { messages: promptMsgs, activatedLoreTitles } = buildPromptMessages({
         card,
@@ -242,6 +280,8 @@ export default function App() {
         userPersona: settings.userPersona,
         chatVariables: baseChat.chatVariables,
         globalVariables: settings.globalVariables,
+        extraWorldbooks: extraWbs,
+        globalRegexScripts,
         contextLimitChars: activeApi.contextLimit,
       });
 
@@ -333,7 +373,7 @@ export default function App() {
         controller.signal
       );
     },
-    [activeApi, activePreset, settings, persistChat, showToast]
+    [activeApi, activePreset, settings, worldbooks, globalRegexScripts, persistChat, showToast]
   );
 
   const sendMessage = useCallback(
@@ -528,6 +568,67 @@ export default function App() {
     showToast('角色卡已更新');
   };
 
+  const handleSaveWorldbook = async (wb: Worldbook) => {
+    await saveWorldbook(wb);
+    setWorldbooks((prev) => {
+      const exists = prev.some((w) => w.id === wb.id);
+      const next = exists ? prev.map((w) => (w.id === wb.id ? wb : w)) : [wb, ...prev];
+      return next;
+    });
+  };
+
+  const handleDeleteWorldbook = async (id: string) => {
+    await deleteWorldbook(id);
+    setWorldbooks((prev) => prev.filter((w) => w.id !== id));
+    showToast('已删除世界书');
+  };
+
+  const handleToggleAttachWorldbook = async (wbId: string) => {
+    if (!activeCard) return;
+    const current = attachedWorldbookIds;
+    const nextIds = current.includes(wbId)
+      ? current.filter((x) => x !== wbId)
+      : [...current, wbId];
+    const updatedCard = { ...activeCard, attachedWorldbookIds: nextIds };
+    await handleUpdateCard(updatedCard);
+    if (activeChat) {
+      await persistChat({ ...activeChat, attachedWorldbookIds: nextIds });
+    }
+  };
+
+  const handleSaveGlobalRegexBatch = async (scripts: RegexScript[]) => {
+    await saveGlobalRegexScriptsBatch(scripts);
+    setGlobalRegexScripts((prev) => [...prev, ...scripts]);
+  };
+
+  const handleToggleGlobalRegex = async (id: string) => {
+    const target = globalRegexScripts.find((r) => r.id === id);
+    if (!target) return;
+    const updated = { ...target, disabled: !target.disabled };
+    await saveGlobalRegexScript(updated);
+    setGlobalRegexScripts((prev) => prev.map((r) => (r.id === id ? updated : r)));
+  };
+
+  const handleDeleteGlobalRegex = async (id: string) => {
+    await deleteGlobalRegexScript(id);
+    setGlobalRegexScripts((prev) => prev.filter((r) => r.id !== id));
+  };
+
+  const handleTogglePresetRegex = async (id: string) => {
+    if (!activePreset?.regexScripts) return;
+    const nextRx = activePreset.regexScripts.map((r) =>
+      r.id === id ? { ...r, disabled: !r.disabled } : r
+    );
+    const nextSettings: AppSettings = {
+      ...settings,
+      presets: settings.presets.map((p) =>
+        p.id === activePreset.id ? { ...p, regexScripts: nextRx } : p
+      ),
+    };
+    setSettings(nextSettings);
+    await saveSettings(nextSettings);
+  };
+
   const handleUpdateLatestMvu = async (nextStatData: Record<string, unknown>) => {
     if (!activeChat || activeChat.messages.length === 0) return;
     const lastIdx = activeChat.messages.length - 1;
@@ -555,6 +656,28 @@ export default function App() {
     setSettings(next);
     await saveSettings(next);
   };
+
+  const handleQuickPresetChange = async (presetId: string) => {
+    const next = { ...settings, activePresetId: presetId };
+    setSettings(next);
+    await saveSettings(next);
+  };
+
+  const openInspector = (tab: 'info' | 'lore' | 'regex' | 'mvu' | 'prompt') => {
+    setInspectorTab(tab);
+    setInspectorOpen(true);
+  };
+
+  const openLibrary = (tab: 'presets' | 'worldbooks' | 'regex') => {
+    setLibraryTab(tab);
+    setLibraryOpen(true);
+  };
+
+  const cardEnabledLore = activeCard?.character_book?.entries.filter((e) => e.enabled).length || 0;
+  const attachedEnabledLore = attachedWorldbooks.reduce(
+    (s, w) => s + w.entries.filter((e) => e.enabled).length,
+    0
+  );
 
   return (
     <div
@@ -722,8 +845,23 @@ export default function App() {
           )}
         </div>
 
-        {/* 底部设置入口 */}
-        <div className="border-t border-slate-800/80 p-3">
+        {/* 底部入口：预设/世界书/正则中心 + 系统设置 */}
+        <div className="space-y-2 border-t border-slate-800/80 p-3">
+          <button
+            type="button"
+            onClick={() => {
+              openLibrary('presets');
+              setSidebarOpen(false);
+            }}
+            className="flex w-full items-center justify-between rounded-xl bg-indigo-600/15 px-3 py-2 text-xs text-indigo-200 ring-1 ring-indigo-500/30 hover:bg-indigo-600/25"
+          >
+            <span className="flex items-center gap-2">
+              <Layers className="h-4 w-4 text-indigo-400" />
+              预设 · 世界书 · 正则中心
+            </span>
+            <span className="text-[10px] text-indigo-300/80">导入</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
@@ -731,7 +869,7 @@ export default function App() {
           >
             <span className="flex items-center gap-2">
               <Settings className="h-4 w-4 text-indigo-400" />
-              接口 / 预设 / 备份设置
+              接口与备份设置
             </span>
             {!activeApi?.apiKey && (
               <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300">
@@ -759,18 +897,34 @@ export default function App() {
                 {activeCard ? activeCard.name : '欢迎来到 Pocket Tavern'}
               </div>
               <div className="truncate text-[11px] text-slate-400">
-                {activeCard ? `当前预设: ${activePreset?.name}` : '请先在左侧导入一张 PNG 角色卡'}
+                {activeCard
+                  ? `世界书已启用 ${cardEnabledLore + attachedEnabledLore} 条`
+                  : '请先在左侧导入一张 PNG 角色卡'}
               </div>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {/* 快捷切换预设 */}
+            <select
+              value={activePreset?.id || ''}
+              onChange={(e) => handleQuickPresetChange(e.target.value)}
+              className="hidden sm:block max-w-[160px] truncate rounded-lg border border-slate-700/80 bg-slate-900 px-2 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
+              title="快速切换对话预设"
+            >
+              {settings.presets.map((p) => (
+                <option key={p.id} value={p.id}>
+                  预设: {p.name}
+                </option>
+              ))}
+            </select>
+
             {/* 快捷切换 API 接口 */}
             <select
               value={activeApi?.id || ''}
               onChange={(e) => handleQuickApiChange(e.target.value)}
-              className="max-w-[140px] sm:max-w-[210px] truncate rounded-lg border border-slate-700/80 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
-              title="快速切换接口"
+              className="max-w-[125px] sm:max-w-[180px] truncate rounded-lg border border-slate-700/80 bg-slate-900 px-2 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
+              title="快速切换模型接口"
             >
               {settings.apiProfiles.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -782,20 +936,29 @@ export default function App() {
             {activeCard && (
               <button
                 type="button"
-                onClick={() => setInspectorOpen(true)}
+                onClick={() => openInspector('lore')}
                 className="flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 ring-1 ring-slate-700 hover:bg-slate-700"
-                title="查看世界书、正则、MVU 变量与 Prompt"
+                title="勾选世界书合集、正则与 MVU 变量"
               >
-                <FileSearch className="h-3.5 w-3.5 text-indigo-400" />
-                <span className="hidden sm:inline">卡片/变量</span>
+                <BookOpen className="h-3.5 w-3.5 text-indigo-400" />
+                <span className="hidden md:inline">世界书/变量</span>
               </button>
             )}
 
             <button
               type="button"
+              onClick={() => openLibrary('presets')}
+              className="rounded-lg bg-slate-800 p-1.5 text-slate-300 ring-1 ring-slate-700 hover:bg-slate-700"
+              title="预设 / 世界书 / 正则导入中心"
+            >
+              <Layers className="h-4 w-4 text-indigo-400" />
+            </button>
+
+            <button
+              type="button"
               onClick={() => setSettingsOpen(true)}
               className="rounded-lg bg-slate-800 p-1.5 text-slate-300 ring-1 ring-slate-700 hover:bg-slate-700"
-              title="设置"
+              title="接口与备份设置"
             >
               <Settings className="h-4 w-4" />
             </button>
@@ -811,8 +974,7 @@ export default function App() {
               </div>
               <h2 className="mb-2 text-lg font-semibold text-slate-100">把你的角色卡拖进来就能开玩</h2>
               <p className="mb-5 max-w-md text-xs leading-relaxed text-slate-400">
-                支持 V2 / V3 PNG 原图与 JSON 导入；内置世界书、正则替换、HTML 状态栏沙盒、MVU
-                变量更新与酒馆助手常用指令，兼容 Gemini 中转站、DeepSeek 官方和通用 OpenAI 接口。
+                支持 V2 / V3 PNG 原图与 JSON 角色卡、完整 SillyTavern 预设、独立世界书合集挂载与勾选、全局正则脚本、HTML 状态栏沙盒及 MVU 变量更新。
               </p>
               <div className="flex flex-wrap justify-center gap-3">
                 <button
@@ -821,6 +983,13 @@ export default function App() {
                   className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-medium text-white hover:bg-indigo-500"
                 >
                   <ImagePlus className="h-4 w-4" /> 选择 PNG 角色卡
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openLibrary('presets')}
+                  className="flex items-center gap-2 rounded-xl bg-slate-800 px-4 py-2.5 text-xs font-medium text-slate-200 ring-1 ring-slate-700 hover:bg-slate-700"
+                >
+                  <Layers className="h-4 w-4" /> 导入预设/世界书/正则
                 </button>
                 <button
                   type="button"
@@ -840,6 +1009,7 @@ export default function App() {
                   messageIndex={idx}
                   allMessages={activeChat?.messages || []}
                   card={activeCard}
+                  extraRegexScripts={extraDisplayRegexScripts}
                   userName={settings.userName}
                   userPersona={settings.userPersona}
                   chatVariables={activeChat?.chatVariables || {}}
@@ -915,15 +1085,46 @@ export default function App() {
         />
       )}
 
-      {/* 卡片检视弹窗 */}
+      {/* 预设 / 世界书 / 正则资源中心 */}
+      {libraryOpen && (
+        <ResourceLibraryModal
+          initialTab={libraryTab}
+          settings={settings}
+          worldbooks={worldbooks}
+          globalRegexScripts={globalRegexScripts}
+          activeCard={activeCard}
+          onUpdateSettings={async (next) => {
+            setSettings(next);
+            await saveSettings(next);
+          }}
+          onSaveWorldbook={handleSaveWorldbook}
+          onDeleteWorldbook={handleDeleteWorldbook}
+          onSaveGlobalRegexBatch={handleSaveGlobalRegexBatch}
+          onToggleGlobalRegex={handleToggleGlobalRegex}
+          onDeleteGlobalRegex={handleDeleteGlobalRegex}
+          onClose={() => setLibraryOpen(false)}
+        />
+      )}
+
+      {/* 卡片与世界书合集检视弹窗 */}
       {inspectorOpen && activeCard && (
         <CardInspectorModal
+          initialTab={inspectorTab}
           card={activeCard}
           messages={activeChat?.messages || []}
+          worldbooks={worldbooks}
+          attachedWorldbookIds={attachedWorldbookIds}
+          globalRegexScripts={globalRegexScripts}
+          presetRegexScripts={activePreset?.regexScripts || []}
           lastPromptPreview={lastPromptPreview}
           lastActivatedLore={lastActivatedLore}
           onUpdateCard={handleUpdateCard}
+          onSaveWorldbook={handleSaveWorldbook}
+          onToggleAttachWorldbook={handleToggleAttachWorldbook}
+          onToggleGlobalRegex={handleToggleGlobalRegex}
+          onTogglePresetRegex={handleTogglePresetRegex}
           onUpdateLatestMvu={handleUpdateLatestMvu}
+          onOpenResourceLibrary={(t) => openLibrary(t)}
           onClose={() => setInspectorOpen(false)}
         />
       )}

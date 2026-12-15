@@ -163,7 +163,9 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
     a.download = `pocket-tavern-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    setBackupMsg(`已导出 ${bundle.cards.length} 张角色卡与 ${bundle.chats.length} 段对话存档`);
+      setBackupMsg(
+        `已导出 ${bundle.cards.length} 张角色卡、${bundle.chats.length} 段对话、${bundle.worldbooks?.length || 0} 本世界书与 ${bundle.regexScripts?.length || 0} 条全局正则`
+      );
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -174,7 +176,9 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
       const parsed = JSON.parse(text) as BackupBundle;
       const res = await importFullBackup(parsed, 'merge');
       await onDataRestored();
-      setBackupMsg(`已合并恢复 ${res.cardsCount} 张角色卡与 ${res.chatsCount} 段对话`);
+      setBackupMsg(
+        `已合并恢复 ${res.cardsCount} 张角色卡、${res.chatsCount} 段对话、${res.worldbooksCount} 本世界书、${res.regexCount} 条正则`
+      );
     } catch (err) {
       setBackupMsg(err instanceof Error ? err.message : '导入失败');
     } finally {
@@ -553,44 +557,54 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
                 />
               </div>
 
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">预设系统提示词 (System Prompt)</label>
-                <textarea
-                  rows={5}
-                  value={activePreset.systemPrompt}
-                  onChange={(e) =>
-                    setDraft((p) => ({
-                      ...p,
-                      presets: p.presets.map((pr) =>
-                        pr.id === activePreset.id ? { ...pr, systemPrompt: e.target.value } : pr
-                      ),
-                    }))
-                  }
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 p-3 text-xs leading-relaxed text-slate-100 focus:border-indigo-500 focus:outline-none"
-                />
-              </div>
+              {activePreset.isSillyTavernPreset ? (
+                <div className="rounded-xl border border-indigo-500/30 bg-indigo-950/30 p-3.5 text-xs leading-relaxed text-indigo-200">
+                  当前选中的是完整导入的酒馆预设「<b>{activePreset.name}</b>」（包含{' '}
+                  {activePreset.prompts?.length || 0} 个提示词条目与{' '}
+                  {activePreset.regexScripts?.length || 0} 条内嵌正则）。请在左侧边栏的「预设 · 世界书 · 正则」中心里勾选/编辑它的各个条目。
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-400">预设系统提示词 (System Prompt)</label>
+                    <textarea
+                      rows={5}
+                      value={activePreset.systemPrompt}
+                      onChange={(e) =>
+                        setDraft((p) => ({
+                          ...p,
+                          presets: p.presets.map((pr) =>
+                            pr.id === activePreset.id ? { ...pr, systemPrompt: e.target.value } : pr
+                          ),
+                        }))
+                      }
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 p-3 text-xs leading-relaxed text-slate-100 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
 
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">
-                  末尾强化指令 (Post-History Instructions)
-                </label>
-                <textarea
-                  rows={3}
-                  value={activePreset.postHistoryPrompt}
-                  onChange={(e) =>
-                    setDraft((p) => ({
-                      ...p,
-                      presets: p.presets.map((pr) =>
-                        pr.id === activePreset.id
-                          ? { ...pr, postHistoryPrompt: e.target.value }
-                          : pr
-                      ),
-                    }))
-                  }
-                  placeholder="会在对话历史最末尾注入，用于强调文风或变量输出格式"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 p-3 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
-                />
-              </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-400">
+                      末尾强化指令 (Post-History Instructions)
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={activePreset.postHistoryPrompt}
+                      onChange={(e) =>
+                        setDraft((p) => ({
+                          ...p,
+                          presets: p.presets.map((pr) =>
+                            pr.id === activePreset.id
+                              ? { ...pr, postHistoryPrompt: e.target.value }
+                              : pr
+                          ),
+                        }))
+                      }
+                      placeholder="会在对话历史最末尾注入，用于强调文风或变量输出格式"
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 p-3 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                </>
+              )}
             </>
           )}
 
