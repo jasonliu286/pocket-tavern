@@ -747,10 +747,9 @@ export default function App() {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[#D5D1C8] bg-transparent px-3 py-2.5 text-xs font-medium text-[#27272A] transition hover:border-[#A1A1AA] hover:bg-white/60"
+            className="flex w-full items-center justify-center rounded-xl border border-dashed border-[#D5D1C8] bg-transparent px-3 py-2.5 text-xs font-medium text-[#27272A] transition hover:border-[#A1A1AA] hover:bg-white/60"
           >
-            <ImagePlus className="h-4 w-4 text-[#52525B]" />
-            导入角色卡 (.PNG / .JSON)
+            导入角色卡
           </button>
           <input
             ref={fileInputRef}

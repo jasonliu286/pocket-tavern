@@ -1,0 +1,22 @@
+{
+  "name": "st-baibai-book-plugin",
+  "version": "1.3.7",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sync-version": "node scripts/sync-version.mjs",
+    "prebuild": "node scripts/sync-version.mjs",
+    "build": "vite build",
+    "typecheck": "vue-tsc --noEmit",
+    "watch": "vite build --watch --mode development"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.3",
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0",
+    "vue-tsc": "^2.2.8"
+  },
+  "dependencies": {
+    "vue": "^3.5.35"
+  }
+}

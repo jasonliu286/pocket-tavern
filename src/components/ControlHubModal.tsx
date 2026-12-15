@@ -112,9 +112,7 @@ export function ControlHubModal({
   const [statusMsg, setStatusMsg] = useState('');
   const [expandedPromptId, setExpandedPromptId] = useState<string | null>(null);
   const [onlyEnabledLore, setOnlyEnabledLore] = useState(false);
-  const [activeCollectionId, setActiveCollectionId] = useState<string>(
-    activeCard ? 'card' : worldbooks[0]?.id || ''
-  );
+  const [activeCollectionId, setActiveCollectionId] = useState<string | null>(null);
   const [editingLoreId, setEditingLoreId] = useState<string | null>(null);
   const [loreDraft, setLoreDraft] = useState<LoreDraft | null>(null);
   const [cardSubTab, setCardSubTab] = useState<'info' | 'mvu' | 'prompt'>('mvu');
@@ -154,7 +152,7 @@ export function ControlHubModal({
     setEditingLoreId(null);
     setLoreDraft(null);
     if (next === 'worldbooks') {
-      setActiveCollectionId(activeCard ? 'card' : worldbooks[0]?.id || '');
+      setActiveCollectionId(null);
     }
     setView(next);
   };
@@ -251,7 +249,6 @@ export function ControlHubModal({
         if (activeCard) {
           await onToggleAttachWorldbook(wb.id);
         }
-        setActiveCollectionId(wb.id);
         setStatusMsg(`已导入世界书「${wb.name}」（${wb.entries.length} 条）`);
       } catch (err) {
         setStatusMsg(err instanceof Error ? err.message : `导入世界书 ${file.name} 失败`);
@@ -270,14 +267,19 @@ export function ControlHubModal({
       updatedAt: now,
     };
     await onSaveWorldbook(wb);
-    setActiveCollectionId(wb.id);
     setStatusMsg(`已将「${activeCard.name}」的世界书存为公共合集`);
   };
 
   const viewingExternalWb =
-    activeCollectionId !== 'card'
+    activeCollectionId && activeCollectionId !== 'card'
       ? worldbooks.find((w) => w.id === activeCollectionId) || null
       : null;
+  const isInWorldbookDetail =
+    view === 'worldbooks' &&
+    Boolean(
+      (activeCollectionId === 'card' && activeCard) ||
+        (activeCollectionId && activeCollectionId !== 'card' && viewingExternalWb)
+    );
   const currentLoreEntries = viewingExternalWb ? viewingExternalWb.entries : cardLoreEntries;
 
   const updateCurrentLoreList = async (updater: (entries: LorebookEntry[]) => LorebookEntry[]) => {
@@ -469,19 +471,34 @@ export function ControlHubModal({
       >
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-[#ECEAE4] px-4 py-3">
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 items-center gap-2">
             {view !== 'menu' ? (
               <button
                 type="button"
-                onClick={() => openSubView('menu')}
-                className="flex items-center gap-0.5 rounded-lg px-2 py-1 text-xs font-medium text-[#52525B] hover:bg-[#F3F2EE] hover:text-[#18181B]"
+                onClick={() => {
+                  if (isInWorldbookDetail) {
+                    setActiveCollectionId(null);
+                    setSearch('');
+                    setEditingLoreId(null);
+                    setLoreDraft(null);
+                  } else {
+                    openSubView('menu');
+                  }
+                }}
+                className="flex shrink-0 items-center gap-0.5 rounded-lg px-2 py-1 text-xs font-medium text-[#52525B] hover:bg-[#F3F2EE] hover:text-[#18181B]"
               >
                 <ChevronLeft className="h-4 w-4" /> 返回
               </button>
             ) : (
-              <Layers className="h-4 w-4 text-[#52525B]" />
+              <Layers className="h-4 w-4 shrink-0 text-[#52525B]" />
             )}
-            <h2 className="text-[14px] font-semibold text-[#18181B]">{viewTitle[view]}</h2>
+            <h2 className="truncate text-[14px] font-semibold text-[#18181B]">
+              {isInWorldbookDetail
+                ? activeCollectionId === 'card'
+                  ? `本卡合集：${activeCard?.name || ''}`
+                  : viewingExternalWb?.name || '世界书'
+                : viewTitle[view]}
+            </h2>
           </div>
           <button
             type="button"
@@ -720,125 +737,146 @@ export function ControlHubModal({
         {/* ===== 子视图：世界书 ===== */}
         {view === 'worldbooks' && (
           <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs sm:p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => wbInputRef.current?.click()}
-                  className="flex items-center gap-1.5 rounded-xl border border-[#D5D1C8] bg-transparent px-3.5 py-2 font-medium text-[#27272A] hover:bg-[#EFECE6]"
-                >
-                  <FileUp className="h-3.5 w-3.5" /> 导入世界书 (.json)
-                </button>
-                <input
-                  ref={wbInputRef}
-                  type="file"
-                  accept=".json"
-                  multiple
-                  onChange={(e) => {
-                    handleImportWorldbook(e.target.files);
-                    e.target.value = '';
-                  }}
-                  className="hidden"
-                />
-                {activeCard?.character_book?.entries.length ? (
-                  <button
-                    type="button"
-                    onClick={handleExtractCardWorldbook}
-                    className="rounded-xl border border-[#E2DFD7] bg-transparent px-3 py-2 text-[#27272A] hover:bg-[#EFECE6]"
-                  >
-                    存本卡世界书到公共库
-                  </button>
-                ) : null}
-              </div>
-            </div>
-
-            {activeCard && worldbooks.length > 0 && (
-              <div className="rounded-xl border border-[#E6E4DE] bg-[#FAF9F6] p-3">
-                <div className="mb-2 font-semibold text-[#18181B]">
-                  额外挂载进「{activeCard.name}」的外挂世界书（勾选即生效）：
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {worldbooks.map((wb) => {
-                    const attached = attachedWorldbookIds.includes(wb.id);
-                    return (
-                      <div
-                        key={wb.id}
-                        className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 transition ${
-                          attached
-                            ? 'border-[#C9C4B9] bg-[#EAE6DD] text-[#18181B]'
-                            : 'border-[#E2DFD7] bg-white text-[#52525B]'
-                        }`}
+            {!isInWorldbookDetail ? (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => wbInputRef.current?.click()}
+                      className="flex items-center gap-1.5 rounded-xl border border-[#D5D1C8] bg-transparent px-3.5 py-2 font-medium text-[#27272A] hover:bg-[#EFECE6]"
+                    >
+                      <FileUp className="h-3.5 w-3.5" /> 导入世界书 (.json)
+                    </button>
+                    <input
+                      ref={wbInputRef}
+                      type="file"
+                      accept=".json"
+                      multiple
+                      onChange={(e) => {
+                        handleImportWorldbook(e.target.files);
+                        e.target.value = '';
+                      }}
+                      className="hidden"
+                    />
+                    {activeCard?.character_book?.entries.length ? (
+                      <button
+                        type="button"
+                        onClick={handleExtractCardWorldbook}
+                        className="rounded-xl border border-[#E2DFD7] bg-transparent px-3 py-2 text-[#27272A] hover:bg-[#EFECE6]"
                       >
-                        <input
-                          type="checkbox"
-                          checked={attached}
-                          onChange={() => onToggleAttachWorldbook(wb.id)}
-                          className="h-3.5 w-3.5 cursor-pointer accent-[#78716C]"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveCollectionId(wb.id);
-                            setEditingLoreId(null);
-                          }}
-                          className="hover:underline"
-                        >
-                          {wb.name} ({wb.entries.filter((e) => e.enabled).length}/{wb.entries.length})
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteWorldbook(wb.id)}
-                          className="ml-1 text-[#A1A1AA] hover:text-rose-600"
-                          title="删除这本世界书"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    );
-                  })}
+                        存本卡世界书到公共库
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
-              </div>
-            )}
 
-            {/* 合集切换标签 */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              {activeCard && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveCollectionId('card');
-                    setEditingLoreId(null);
-                  }}
-                  className={`rounded-lg border px-3 py-1.5 font-medium transition ${
-                    activeCollectionId === 'card'
-                      ? 'border-[#C9C4B9] bg-[#EAE6DD] text-[#18181B]'
-                      : 'border-[#E4E2DC] bg-transparent text-[#52525B] hover:bg-[#F3F2EE]'
-                  }`}
-                >
-                  本卡合集：{activeCard.name} ({cardLoreEntries.filter((e) => e.enabled).length}/
-                  {cardLoreEntries.length})
-                </button>
-              )}
-              {(activeCard ? attachedWorldbooks : worldbooks).map((wb) => (
-                <button
-                  key={wb.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveCollectionId(wb.id);
-                    setEditingLoreId(null);
-                  }}
-                  className={`rounded-lg border px-3 py-1.5 font-medium transition ${
-                    activeCollectionId === wb.id
-                      ? 'border-[#C9C4B9] bg-[#EAE6DD] text-[#18181B]'
-                      : 'border-[#E4E2DC] bg-transparent text-[#52525B] hover:bg-[#F3F2EE]'
-                  }`}
-                >
-                  {wb.name} ({wb.entries.filter((e) => e.enabled).length}/{wb.entries.length})
-                </button>
-              ))}
-            </div>
+                {/* 本卡合集 */}
+                {activeCard && (
+                  <div className="space-y-2">
+                    <div className="text-[11px] font-medium text-[#71717A]">本卡世界书</div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveCollectionId('card');
+                        setSearch('');
+                        setEditingLoreId(null);
+                        setLoreDraft(null);
+                      }}
+                      className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#E4E2DC] bg-[#FAF9F6] px-4 py-3.5 text-left transition hover:border-[#C9C4B9] hover:bg-[#F3F2EE]"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[13px] font-semibold text-[#18181B]">
+                            本卡合集：{activeCard.name}
+                          </span>
+                          <span className="rounded-md border border-[#E2DFD7] bg-white px-1.5 py-0.5 text-[10px] text-[#52525B]">
+                            {cardLoreEntries.filter((e) => e.enabled).length}/{cardLoreEntries.length} 条已启用
+                          </span>
+                        </div>
+                        <div className="mt-1 text-[11px] text-[#71717A]">
+                          点击查看并勾选、修改本角色卡内的世界书条目
+                        </div>
+                      </div>
+                      <ChevronRight className="h-4 w-4 shrink-0 text-[#A1A1AA]" />
+                    </button>
+                  </div>
+                )}
 
-            {(activeCard || worldbooks.length > 0) && (
+                {/* 独立世界书（显示在本卡合集之外） */}
+                <div className="space-y-2">
+                  <div className="text-[11px] font-medium text-[#71717A]">
+                    {activeCard ? '已导入世界书（本卡合集之外）' : '已导入世界书'}
+                  </div>
+                  {worldbooks.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-[#E4E2DC] px-4 py-6 text-center text-[11px] text-[#71717A]">
+                      暂无外部世界书，点击上方「导入世界书 (.json)」后会显示在这里
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {worldbooks.map((wb) => {
+                        const attached = attachedWorldbookIds.includes(wb.id);
+                        return (
+                          <div
+                            key={wb.id}
+                            onClick={() => {
+                              setActiveCollectionId(wb.id);
+                              setSearch('');
+                              setEditingLoreId(null);
+                              setLoreDraft(null);
+                            }}
+                            className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[#E4E2DC] bg-white px-4 py-3 transition hover:border-[#C9C4B9] hover:bg-[#FAF9F6]"
+                          >
+                            <div className="flex min-w-0 items-center gap-3">
+                              {activeCard && (
+                                <input
+                                  type="checkbox"
+                                  checked={attached}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onChange={() => onToggleAttachWorldbook(wb.id)}
+                                  className="h-4 w-4 shrink-0 cursor-pointer accent-[#78716C]"
+                                  title="勾选挂载到当前角色"
+                                />
+                              )}
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="truncate text-[13px] font-semibold text-[#18181B]">
+                                    {wb.name}
+                                  </span>
+                                  <span className="rounded-md border border-[#E4E2DC] bg-[#FAF9F6] px-1.5 py-0.5 text-[10px] text-[#52525B]">
+                                    {wb.entries.filter((e) => e.enabled).length}/{wb.entries.length} 条
+                                  </span>
+                                  {activeCard && attached && (
+                                    <span className="rounded-md border border-[#D5D1C8] bg-[#EAE6DD] px-1.5 py-0.5 text-[10px] text-[#18181B]">
+                                      已挂载
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onDeleteWorldbook(wb.id);
+                                }}
+                                className="rounded-lg p-1.5 text-[#A1A1AA] hover:bg-rose-50 hover:text-rose-600"
+                                title="删除这本世界书"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                              <ChevronRight className="h-4 w-4 text-[#A1A1AA]" />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : (
               <>
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="relative min-w-[160px] flex-1">
