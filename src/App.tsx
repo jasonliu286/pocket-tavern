@@ -706,9 +706,15 @@ export default function App() {
   const showCharAvatarBg =
     Boolean(activeTheme && !activeTheme.backgroundDataUrl && activeTheme.config.background?.charAvatar && activeCard?.avatarDataUrl);
 
+  const isDarkThemeStage = Boolean(
+    activeTheme &&
+      !activeTheme.customCss?.trim() &&
+      activeTheme.config.background?.charAvatar
+  );
+
   return (
     <div
-      className="flex h-full w-full overflow-hidden bg-[#0d1017] text-slate-100"
+      className="flex h-full w-full overflow-hidden bg-[#FAF9F6] text-[#18181B]"
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
@@ -720,31 +726,31 @@ export default function App() {
       {/* 移动端遮罩 */}
       {sidebarOpen && (
         <div
-          className="fixed inset-0 z-30 bg-black/60 lg:hidden"
+          className="fixed inset-0 z-30 bg-black/25 backdrop-blur-[1px] lg:hidden"
           onClick={() => setSidebarOpen(false)}
         />
       )}
 
       {/* 左侧边栏：角色库 & 存档 & 左下角设置 */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-72 flex-col border-r border-slate-800/80 bg-[#111520] transition-transform duration-200 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 flex w-72 flex-col border-r border-[#E6E4DE] bg-[#F3F2EE] transition-transform duration-200 lg:static lg:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="flex items-center justify-between border-b border-slate-800/80 px-4 py-3.5">
-          <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-600/30 text-indigo-300 ring-1 ring-indigo-500/40">
+        <div className="flex items-center justify-between border-b border-[#E6E4DE] px-4 py-3.5">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#18181B] text-white">
               <Sparkles className="h-4 w-4" />
             </div>
             <div>
-              <h1 className="text-sm font-bold tracking-wide text-slate-100">Pocket Tavern</h1>
-              <p className="text-[10px] text-slate-500">私人玩卡空间 · 纯本地存储</p>
+              <h1 className="text-sm font-semibold tracking-tight text-[#18181B]">Pocket Tavern</h1>
+              <p className="text-[10px] text-[#71717A]">私人玩卡空间 · 纯本地</p>
             </div>
           </div>
           <button
             type="button"
             onClick={() => setSidebarOpen(false)}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 lg:hidden"
+            className="rounded-lg p-1 text-[#71717A] hover:bg-[#E7E5DF] lg:hidden"
           >
             <X className="h-4 w-4" />
           </button>
@@ -755,9 +761,9 @@ export default function App() {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-indigo-500/50 bg-indigo-500/10 px-3 py-2.5 text-xs font-medium text-indigo-300 transition hover:bg-indigo-500/20"
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[#D4D1C7] bg-white px-3 py-2.5 text-xs font-medium text-[#18181B] transition hover:border-[#18181B] hover:bg-[#FAF9F6]"
           >
-            <ImagePlus className="h-4 w-4" />
+            <ImagePlus className="h-4 w-4 text-[#52525B]" />
             导入角色卡 (.PNG / .JSON)
           </button>
           <input
@@ -774,9 +780,9 @@ export default function App() {
         </div>
 
         {/* 角色列表 */}
-        <div className="flex-1 space-y-1 overflow-y-auto px-2.5 pb-4">
+        <div className="flex-1 space-y-1.5 overflow-y-auto px-2.5 pb-4">
           {cards.length === 0 ? (
-            <div className="px-3 py-8 text-center text-xs leading-relaxed text-slate-500">
+            <div className="px-3 py-8 text-center text-xs leading-relaxed text-[#71717A]">
               还没有导入任何角色卡
               <br />
               直接把 PNG 原图拖到页面上，或点上方按钮导入
@@ -790,8 +796,8 @@ export default function App() {
                   key={card.id}
                   className={`rounded-xl border transition ${
                     selected
-                      ? 'border-indigo-500/40 bg-slate-800/70'
-                      : 'border-transparent hover:bg-slate-800/40'
+                      ? 'border-[#DFDCD3] bg-white shadow-xs'
+                      : 'border-transparent hover:bg-white/60'
                   }`}
                 >
                   <div
@@ -802,16 +808,16 @@ export default function App() {
                       <img
                         src={card.avatarDataUrl}
                         alt={card.name}
-                        className="h-10 w-10 shrink-0 rounded-lg object-cover ring-1 ring-slate-700"
+                        className="h-10 w-10 shrink-0 rounded-lg border border-[#E6E4DE] object-cover"
                       />
                     ) : (
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-800 text-sm font-semibold text-slate-300">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#E7E5DF] text-sm font-semibold text-[#18181B]">
                         {card.name.slice(0, 1)}
                       </div>
                     )}
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-xs font-semibold text-slate-200">{card.name}</div>
-                      <div className="truncate text-[10px] text-slate-500">
+                      <div className="truncate text-xs font-semibold text-[#18181B]">{card.name}</div>
+                      <div className="truncate text-[10px] text-[#71717A]">
                         {sessions.length} 个存档 · {card.character_book?.entries.length || 0} 词条
                       </div>
                     </div>
@@ -821,7 +827,7 @@ export default function App() {
                         e.stopPropagation();
                         handleDeleteCard(card);
                       }}
-                      className="rounded p-1 text-slate-500 hover:bg-rose-950/60 hover:text-rose-400"
+                      className="rounded p-1 text-[#A1A1AA] hover:bg-rose-50 hover:text-rose-600"
                       title="删除角色"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -829,13 +835,13 @@ export default function App() {
                   </div>
 
                   {selected && (
-                    <div className="space-y-1 border-t border-slate-700/40 px-2 py-2">
+                    <div className="space-y-1 border-t border-[#EFECE6] px-2 py-2">
                       <button
                         type="button"
                         onClick={() => handleNewChat(card)}
-                        className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-indigo-300 hover:bg-indigo-500/15"
+                        className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium text-[#18181B] hover:bg-[#F3F2EE]"
                       >
-                        <MessageSquarePlus className="h-3.5 w-3.5" /> 新建存档对话
+                        <MessageSquarePlus className="h-3.5 w-3.5 text-[#52525B]" /> 新建存档对话
                       </button>
                       {sessions.map((s) => (
                         <div
@@ -844,10 +850,10 @@ export default function App() {
                             setActiveChatId(s.id);
                             setSidebarOpen(false);
                           }}
-                          className={`flex cursor-pointer items-center justify-between rounded-lg px-2 py-1.5 text-[11px] ${
+                          className={`flex cursor-pointer items-center justify-between rounded-lg px-2 py-1.5 text-[11px] transition ${
                             activeChat?.id === s.id
-                              ? 'bg-indigo-600/25 text-indigo-200'
-                              : 'text-slate-400 hover:bg-slate-800/60'
+                              ? 'bg-[#18181B] font-medium text-white'
+                              : 'text-[#52525B] hover:bg-[#F3F2EE]'
                           }`}
                         >
                           <span className="truncate">
@@ -859,7 +865,11 @@ export default function App() {
                               e.stopPropagation();
                               handleDeleteChat(s);
                             }}
-                            className="ml-1 rounded p-0.5 text-slate-500 hover:text-rose-400"
+                            className={`ml-1 rounded p-0.5 ${
+                              activeChat?.id === s.id
+                                ? 'text-white/70 hover:text-white'
+                                : 'text-[#A1A1AA] hover:text-rose-600'
+                            }`}
                           >
                             <X className="h-3 w-3" />
                           </button>
@@ -873,22 +883,22 @@ export default function App() {
           )}
         </div>
 
-        {/* 左下角：接口与备份设置（唯一入口，不与右上角重复） */}
-        <div className="border-t border-slate-800/80 p-3">
+        {/* 左下角：接口与备份设置（唯一入口） */}
+        <div className="border-t border-[#E6E4DE] p-3">
           <button
             type="button"
             onClick={() => {
               setSettingsOpen(true);
               setSidebarOpen(false);
             }}
-            className="flex w-full items-center justify-between rounded-xl bg-slate-800/70 px-3 py-2 text-xs text-slate-200 ring-1 ring-slate-700/60 hover:bg-slate-800"
+            className="flex w-full items-center justify-between rounded-xl border border-[#E2DFD7] bg-white px-3 py-2 text-xs font-medium text-[#18181B] shadow-2xs transition hover:bg-[#FAF9F6]"
           >
             <span className="flex items-center gap-2">
-              <Settings className="h-4 w-4 text-indigo-400" />
+              <Settings className="h-4 w-4 text-[#52525B]" />
               接口与备份设置
             </span>
             {!activeApi?.apiKey && (
-              <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300">
+              <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
                 未填Key
               </span>
             )}
@@ -925,24 +935,26 @@ export default function App() {
           />
         )}
 
-        {/* 顶部栏（精简版：只留模型切换 + 极简控制面板按钮，已删右上角齿轮） */}
-        <header className="relative z-10 flex items-center justify-between gap-2 border-b border-slate-800/60 bg-[#111520]/80 px-3 py-2.5 backdrop-blur-md sm:px-5">
+        {/* 顶部栏（极简干净：去掉多余副标题，仅留角色名、接口切换与控制面板按钮） */}
+        <header
+          className={`relative z-10 flex items-center justify-between gap-2 border-b px-3 py-2.5 backdrop-blur-md sm:px-5 ${
+            isDarkThemeStage
+              ? 'border-white/10 bg-black/30 text-white'
+              : 'border-[#E6E4DE]/90 bg-[#FAF9F6]/80 text-[#18181B]'
+          }`}
+        >
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
-              className="rounded-lg p-1.5 text-slate-300 hover:bg-slate-800 lg:hidden"
+              className={`rounded-lg p-1.5 lg:hidden ${
+                isDarkThemeStage ? 'text-white/80 hover:bg-white/10' : 'text-[#52525B] hover:bg-[#EFECE6]'
+              }`}
             >
               <Menu className="h-5 w-5" />
             </button>
-            <div className="min-w-0">
-              <div className="truncate text-sm font-semibold text-slate-100">
-                {activeCard ? activeCard.name : 'Pocket Tavern'}
-              </div>
-              <div className="truncate text-[11px] text-slate-400">
-                {activePreset?.name}
-                {activeTheme ? ` · ${activeTheme.name}` : ''}
-              </div>
+            <div className="min-w-0 truncate text-[15px] font-semibold tracking-tight">
+              {activeCard ? activeCard.name : 'Pocket Tavern'}
             </div>
           </div>
 
@@ -951,21 +963,29 @@ export default function App() {
             <select
               value={activeApi?.id || ''}
               onChange={(e) => handleQuickApiChange(e.target.value)}
-              className="max-w-[140px] sm:max-w-[200px] truncate rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
+              className={`max-w-[140px] sm:max-w-[200px] truncate rounded-xl border px-2.5 py-1.5 text-xs focus:outline-none ${
+                isDarkThemeStage
+                  ? 'border-white/15 bg-black/35 text-white'
+                  : 'border-[#E2DFD7] bg-white text-[#18181B] focus:border-[#18181B]'
+              }`}
               title="快速切换模型接口"
             >
               {settings.apiProfiles.map((p) => (
-                <option key={p.id} value={p.id}>
+                <option key={p.id} value={p.id} className="bg-white text-[#18181B]">
                   {p.name}
                 </option>
               ))}
             </select>
 
-            {/* 重做后的层叠控制按钮：打开预设 / 世界书 / 正则 / 主题四行菜单 */}
+            {/* 层叠控制按钮：打开预设 / 世界书 / 正则 / 主题四行菜单 */}
             <button
               type="button"
               onClick={() => setHubOpen(true)}
-              className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-800/80 text-indigo-400 transition hover:bg-slate-700"
+              className={`flex h-8 w-8 items-center justify-center rounded-xl border transition ${
+                isDarkThemeStage
+                  ? 'border-white/15 bg-black/35 text-white hover:bg-white/10'
+                  : 'border-[#E2DFD7] bg-white text-[#18181B] hover:bg-[#F3F2EE]'
+              }`}
               title="预设 / 世界书 / 正则 / 主题"
             >
               <Layers className="h-4 w-4" />
@@ -977,32 +997,34 @@ export default function App() {
         <div className="relative z-10 flex-1 overflow-y-auto">
           {!activeCard ? (
             <div className="flex h-full flex-col items-center justify-center p-6 text-center">
-              <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-indigo-600/20 text-indigo-300 ring-1 ring-indigo-500/30">
-                <Bot className="h-8 w-8" />
+              <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-[#E6E4DE] bg-white text-[#18181B] shadow-xs">
+                <Bot className="h-7 w-7" />
               </div>
-              <h2 className="mb-2 text-lg font-semibold text-slate-100">把你的角色卡拖进来就能开玩</h2>
-              <p className="mb-5 max-w-md text-xs leading-relaxed text-slate-400">
-                点击右上角层叠按钮可随时切换预设、挂载勾选世界书、管理正则与更换 `.thm` 主题；接口与备份在左侧栏左下角设置。
+              <h2 className="mb-2 text-lg font-semibold tracking-tight text-[#18181B]">
+                把你的角色卡拖进来就能开玩
+              </h2>
+              <p className="mb-6 max-w-md text-xs leading-relaxed text-[#71717A]">
+                点击右上角层叠按钮可切换预设、勾选与修改世界书、管理正则与更换 `.thm` 主题；接口与备份在左侧栏左下角设置。
               </p>
-              <div className="flex flex-wrap justify-center gap-3">
+              <div className="flex flex-wrap justify-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-medium text-white hover:bg-indigo-500"
+                  className="flex items-center gap-2 rounded-xl bg-[#18181B] px-4 py-2.5 text-xs font-medium text-white transition hover:bg-[#27272A]"
                 >
                   <ImagePlus className="h-4 w-4" /> 选择 PNG 角色卡
                 </button>
                 <button
                   type="button"
                   onClick={() => setHubOpen(true)}
-                  className="flex items-center gap-2 rounded-xl bg-slate-800 px-4 py-2.5 text-xs font-medium text-slate-200 ring-1 ring-slate-700 hover:bg-slate-700"
+                  className="flex items-center gap-2 rounded-xl border border-[#E2DFD7] bg-white px-4 py-2.5 text-xs font-medium text-[#18181B] transition hover:bg-[#F3F2EE]"
                 >
-                  <Layers className="h-4 w-4 text-indigo-400" /> 预设 / 世界书 / 正则 / 主题
+                  <Layers className="h-4 w-4 text-[#52525B]" /> 预设 / 世界书 / 正则 / 主题
                 </button>
               </div>
             </div>
           ) : (
-            <div className="mx-auto max-w-4xl pb-6">
+            <div className="mx-auto max-w-3xl pb-6">
               {(activeChat?.messages || []).map((msg, idx) => (
                 <MessageBubble
                   key={msg.id}
@@ -1029,13 +1051,17 @@ export default function App() {
           )}
         </div>
 
-        {/* 底部输入区（兼容 .tav-composer-shell 类名与 Tavo console 配色） */}
+        {/* 底部输入区 */}
         {activeCard && (
           <div className="relative z-10 px-3 py-3 sm:px-5">
             <div
               style={composerShellStyle}
-              className={`tav-composer-shell mx-auto flex max-w-4xl items-end gap-2 rounded-2xl border p-2 ${
-                activeTheme ? 'border-white/15 bg-slate-900/50 backdrop-blur-md' : 'border-slate-700/80 bg-[#111520]/90'
+              className={`tav-composer-shell mx-auto flex max-w-3xl items-end gap-2 rounded-2xl border p-2 shadow-xs ${
+                activeTheme
+                  ? isDarkThemeStage
+                    ? 'border-white/15 bg-black/40 text-white backdrop-blur-md'
+                    : 'border-black/10 bg-white/70 backdrop-blur-md'
+                  : 'border-[#E2DFD7] bg-white'
               }`}
             >
               <div className="tav-composer flex flex-1 items-end">
@@ -1050,14 +1076,16 @@ export default function App() {
                     }
                   }}
                   placeholder={`以「${settings.userName}」的身份输入对话或行动...`}
-                  className="tav-composer-input max-h-40 min-h-[44px] w-full flex-1 resize-none bg-transparent px-2.5 py-2 text-sm text-inherit placeholder:text-slate-400/70 focus:outline-none"
+                  className={`tav-composer-input max-h-40 min-h-[44px] w-full flex-1 resize-none bg-transparent px-2.5 py-2 text-sm text-inherit focus:outline-none ${
+                    isDarkThemeStage ? 'placeholder:text-white/50' : 'placeholder:text-[#A1A1AA]'
+                  }`}
                 />
               </div>
               {streamingMsgId ? (
                 <button
                   type="button"
                   onClick={() => abortRef.current?.abort()}
-                  className="tav-composer-stop-icon flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 text-xs font-medium text-white hover:bg-rose-500"
+                  className="tav-composer-stop-icon flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 text-xs font-medium text-white hover:bg-rose-700"
                 >
                   <Square className="h-3.5 w-3.5 fill-current" /> 停止
                 </button>
@@ -1066,7 +1094,7 @@ export default function App() {
                   type="button"
                   onClick={() => sendMessage()}
                   disabled={!input.trim()}
-                  className="tav-composer-send-icon flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 text-xs font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="tav-composer-send-icon flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-[#18181B] px-3.5 text-xs font-medium text-white transition hover:bg-[#27272A] disabled:cursor-not-allowed disabled:opacity-35"
                 >
                   <Send className="h-4 w-4" />
                 </button>
@@ -1078,7 +1106,7 @@ export default function App() {
 
       {/* Toast 提示 */}
       {toast && (
-        <div className="fixed top-4 right-4 z-50 rounded-xl border border-slate-700 bg-slate-900/95 px-4 py-2.5 text-xs text-slate-100 shadow-xl">
+        <div className="fixed top-4 right-4 z-50 rounded-xl border border-[#E4E2DC] bg-white px-4 py-2.5 text-xs font-medium text-[#18181B] shadow-lg">
           {toast}
         </div>
       )}

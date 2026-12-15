@@ -3,11 +3,12 @@
 @layer base {
   html, body, #root {
     height: 100%;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
   }
 
   ::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
+    width: 5px;
+    height: 5px;
   }
 
   ::-webkit-scrollbar-track {
@@ -15,18 +16,18 @@
   }
 
   ::-webkit-scrollbar-thumb {
-    background: rgba(148, 163, 184, 0.25);
+    background: rgba(24, 24, 27, 0.14);
     border-radius: 9999px;
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(148, 163, 184, 0.45);
+    background: rgba(24, 24, 27, 0.28);
   }
 }
 
 .prose-tavern p {
-  margin-bottom: 0.75rem;
-  line-height: 1.75;
+  margin-bottom: 0.85rem;
+  line-height: 1.8;
 }
 
 .prose-tavern p:last-child {
@@ -34,38 +35,40 @@
 }
 
 .prose-tavern details {
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  border-radius: 0.5rem;
-  padding: 0.5rem 0.75rem;
-  margin: 0.5rem 0;
-  background: rgba(15, 23, 42, 0.5);
+  border: 1px solid rgba(24, 24, 27, 0.12);
+  border-radius: 0.625rem;
+  padding: 0.55rem 0.85rem;
+  margin: 0.65rem 0;
+  background: rgba(24, 24, 27, 0.03);
 }
 
 .prose-tavern summary {
   cursor: pointer;
-  color: #94a3b8;
+  color: #52525b;
   font-size: 0.85rem;
+  font-weight: 500;
   user-select: none;
 }
 
 .prose-tavern pre {
-  background: rgba(15, 23, 42, 0.85);
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  border-radius: 0.5rem;
+  background: #f4f3ef;
+  border: 1px solid #e6e4de;
+  color: #18181b;
+  border-radius: 0.625rem;
   padding: 0.75rem;
   overflow-x: auto;
   font-size: 0.85rem;
 }
 
 .prose-tavern blockquote {
-  border-left: 3px solid rgba(99, 102, 241, 0.6);
-  padding-left: 0.75rem;
-  color: #cbd5e1;
-  margin: 0.5rem 0;
+  border-left: 2.5px solid #d4d1c7;
+  padding-left: 0.85rem;
+  color: #52525b;
+  margin: 0.65rem 0;
 }
 
 .prose-tavern img {
   max-width: 100%;
-  border-radius: 0.5rem;
+  border-radius: 0.625rem;
   margin: 0.5rem 0;
 }
