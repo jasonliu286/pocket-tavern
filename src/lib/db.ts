@@ -1,6 +1,7 @@
 import type {
   ApiProfile,
   AppSettings,
+  AppTheme,
   BackupBundle,
   CharacterCard,
   ChatSession,
@@ -10,7 +11,7 @@ import type {
 } from '../types/tavern';
 
 const DB_NAME = 'pocket_tavern_db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 export const DEFAULT_API_PROFILES: ApiProfile[] = [
   {
@@ -126,6 +127,9 @@ function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains('regexScripts')) {
         db.createObjectStore('regexScripts', { keyPath: 'id' });
       }
+      if (!db.objectStoreNames.contains('themes')) {
+        db.createObjectStore('themes', { keyPath: 'id' });
+      }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -218,6 +222,19 @@ export async function deleteGlobalRegexScript(id: string): Promise<void> {
   await withStore('regexScripts', 'readwrite', (s) => s.delete(id));
 }
 
+export async function getAllThemes(): Promise<AppTheme[]> {
+  const list = await withStore<AppTheme[]>('themes', 'readonly', (s) => s.getAll());
+  return (list || []).sort((a, b) => b.importedAt - a.importedAt);
+}
+
+export async function saveTheme(theme: AppTheme): Promise<void> {
+  await withStore('themes', 'readwrite', (s) => s.put(theme));
+}
+
+export async function deleteTheme(id: string): Promise<void> {
+  await withStore('themes', 'readwrite', (s) => s.delete(id));
+}
+
 export async function loadSettings(): Promise<AppSettings> {
   const row = await withStore<{ key: string; value: AppSettings } | undefined>(
     'kv',
@@ -239,21 +256,23 @@ export async function saveSettings(settings: AppSettings): Promise<void> {
 }
 
 export async function exportFullBackup(): Promise<BackupBundle> {
-  const [cards, chats, worldbooks, regexScripts, settings] = await Promise.all([
+  const [cards, chats, worldbooks, regexScripts, themes, settings] = await Promise.all([
     getAllCards(),
     getAllChats(),
     getAllWorldbooks(),
     getAllGlobalRegexScripts(),
+    getAllThemes(),
     loadSettings(),
   ]);
   return {
-    version: 2,
+    version: 3,
     app: 'pocket-tavern',
     exportedAt: Date.now(),
     cards,
     chats,
     worldbooks,
     regexScripts,
+    themes,
     settings,
   };
 }
@@ -266,11 +285,12 @@ export async function importFullBackup(
     throw new Error('备份文件格式不正确，无法导入');
   }
   const db = await openDb();
-  const tx = db.transaction(['cards', 'chats', 'worldbooks', 'regexScripts', 'kv'], 'readwrite');
+  const tx = db.transaction(['cards', 'chats', 'worldbooks', 'regexScripts', 'themes', 'kv'], 'readwrite');
   const cardStore = tx.objectStore('cards');
   const chatStore = tx.objectStore('chats');
   const wbStore = tx.objectStore('worldbooks');
   const rxStore = tx.objectStore('regexScripts');
+  const thStore = tx.objectStore('themes');
   const kvStore = tx.objectStore('kv');
 
   if (mode === 'replace') {
@@ -278,6 +298,7 @@ export async function importFullBackup(
     chatStore.clear();
     wbStore.clear();
     rxStore.clear();
+    thStore.clear();
   }
 
   for (const card of bundle.cards) {
@@ -291,6 +312,9 @@ export async function importFullBackup(
   }
   for (const rx of bundle.regexScripts || []) {
     rxStore.put(rx);
+  }
+  for (const th of bundle.themes || []) {
+    thStore.put(th);
   }
   if (bundle.settings) {
     kvStore.put({ key: 'settings', value: bundle.settings });

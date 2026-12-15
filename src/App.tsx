@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
-  BookOpen,
   Bot,
   ImagePlus,
   Layers,
@@ -15,6 +14,7 @@ import {
 } from 'lucide-react';
 import type {
   AppSettings,
+  AppTheme,
   CharacterCard,
   ChatMessage,
   ChatSession,
@@ -27,10 +27,12 @@ import {
   deleteCard,
   deleteChat,
   deleteGlobalRegexScript,
+  deleteTheme,
   deleteWorldbook,
   getAllCards,
   getAllChats,
   getAllGlobalRegexScripts,
+  getAllThemes,
   getAllWorldbooks,
   loadSettings,
   saveCard,
@@ -38,16 +40,17 @@ import {
   saveGlobalRegexScript,
   saveGlobalRegexScriptsBatch,
   saveSettings,
+  saveTheme,
   saveWorldbook,
 } from './lib/db';
 import { parseCharacterFile } from './lib/pngParser';
 import { applyMvuUpdateFromText, getLatestMvuData, initializeMvuData } from './lib/mvuEngine';
 import { buildPromptMessages } from './lib/promptBuilder';
 import { streamChatCompletion } from './lib/llmClient';
+import { argbIntToCss, parseThemeArchive, scopeThemeCustomCss } from './lib/themeParser';
 import { MessageBubble } from './components/MessageBubble';
 import { SettingsModal } from './components/SettingsModal';
-import { CardInspectorModal } from './components/CardInspectorModal';
-import { ResourceLibraryModal } from './components/ResourceLibraryModal';
+import { BUILT_IN_THEMES, ControlHubModal } from './components/ControlHubModal';
 import type { SandboxActionEvent } from './components/SandboxFrame';
 
 function createSessionForCard(card: CharacterCard): ChatSession {
@@ -86,16 +89,14 @@ export default function App() {
   const [chats, setChats] = useState<ChatSession[]>([]);
   const [worldbooks, setWorldbooks] = useState<Worldbook[]>([]);
   const [globalRegexScripts, setGlobalRegexScripts] = useState<RegexScript[]>([]);
+  const [themes, setThemes] = useState<AppTheme[]>([]);
   const [settings, setSettings] = useState<AppSettings>(() => createDefaultSettings());
   const [activeCardId, setActiveCardId] = useState<string>('');
   const [activeChatId, setActiveChatId] = useState<string>('');
   const [input, setInput] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(false);
-  const [inspectorTab, setInspectorTab] = useState<'info' | 'lore' | 'regex' | 'mvu' | 'prompt'>('lore');
-  const [libraryOpen, setLibraryOpen] = useState(false);
-  const [libraryTab, setLibraryTab] = useState<'presets' | 'worldbooks' | 'regex'>('presets');
+  const [hubOpen, setHubOpen] = useState(false);
   const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
   const [toast, setToast] = useState<string>('');
   const [lastPromptPreview, setLastPromptPreview] = useState<PromptPreviewMessage[]>([]);
@@ -111,17 +112,20 @@ export default function App() {
   }, []);
 
   const reloadAll = useCallback(async () => {
-    const [loadedCards, loadedChats, loadedWbs, loadedRx, loadedSettings] = await Promise.all([
-      getAllCards(),
-      getAllChats(),
-      getAllWorldbooks(),
-      getAllGlobalRegexScripts(),
-      loadSettings(),
-    ]);
+    const [loadedCards, loadedChats, loadedWbs, loadedRx, loadedThemes, loadedSettings] =
+      await Promise.all([
+        getAllCards(),
+        getAllChats(),
+        getAllWorldbooks(),
+        getAllGlobalRegexScripts(),
+        getAllThemes(),
+        loadSettings(),
+      ]);
     setCards(loadedCards);
     setChats(loadedChats);
     setWorldbooks(loadedWbs);
     setGlobalRegexScripts(loadedRx);
+    setThemes(loadedThemes);
     setSettings(loadedSettings);
     if (loadedCards.length > 0) {
       setActiveCardId((prev) =>
@@ -167,15 +171,37 @@ export default function App() {
     [settings]
   );
 
+  const activeTheme = useMemo(
+    () => themes.find((t) => t.id === settings.activeThemeId) || null,
+    [themes, settings.activeThemeId]
+  );
+
+  // 若配置里选中了内置主题但本地尚未缓存，自动从 /thm/ 懒加载
+  useEffect(() => {
+    const tid = settings.activeThemeId;
+    if (!tid || activeTheme) return;
+    const meta = BUILT_IN_THEMES.find((b) => b.id === tid);
+    if (!meta) return;
+    fetch(encodeURI(meta.url))
+      .then((res) => (res.ok ? res.blob() : Promise.reject(new Error('load failed'))))
+      .then((blob) => parseThemeArchive(blob, meta.name, meta.id))
+      .then(async (parsed) => {
+        parsed.isBuiltIn = true;
+        await saveTheme(parsed);
+        setThemes((prev) => (prev.some((t) => t.id === parsed.id) ? prev : [parsed, ...prev]));
+      })
+      .catch(() => {});
+  }, [settings.activeThemeId, activeTheme]);
+
+  const scopedThemeCss = useMemo(
+    () => (activeTheme?.customCss ? scopeThemeCustomCss(activeTheme.customCss) : ''),
+    [activeTheme]
+  );
+
   const attachedWorldbookIds = useMemo(() => {
     if (activeChat?.attachedWorldbookIds) return activeChat.attachedWorldbookIds;
     return activeCard?.attachedWorldbookIds || [];
   }, [activeChat, activeCard]);
-
-  const attachedWorldbooks = useMemo(
-    () => worldbooks.filter((w) => attachedWorldbookIds.includes(w.id)),
-    [worldbooks, attachedWorldbookIds]
-  );
 
   const extraDisplayRegexScripts = useMemo(
     () => [...globalRegexScripts, ...(activePreset?.regexScripts || [])],
@@ -565,15 +591,13 @@ export default function App() {
   const handleUpdateCard = async (nextCard: CharacterCard) => {
     await saveCard(nextCard);
     setCards((prev) => prev.map((c) => (c.id === nextCard.id ? nextCard : c)));
-    showToast('角色卡已更新');
   };
 
   const handleSaveWorldbook = async (wb: Worldbook) => {
     await saveWorldbook(wb);
     setWorldbooks((prev) => {
       const exists = prev.some((w) => w.id === wb.id);
-      const next = exists ? prev.map((w) => (w.id === wb.id ? wb : w)) : [wb, ...prev];
-      return next;
+      return exists ? prev.map((w) => (w.id === wb.id ? wb : w)) : [wb, ...prev];
     });
   };
 
@@ -614,19 +638,20 @@ export default function App() {
     setGlobalRegexScripts((prev) => prev.filter((r) => r.id !== id));
   };
 
-  const handleTogglePresetRegex = async (id: string) => {
-    if (!activePreset?.regexScripts) return;
-    const nextRx = activePreset.regexScripts.map((r) =>
-      r.id === id ? { ...r, disabled: !r.disabled } : r
-    );
-    const nextSettings: AppSettings = {
-      ...settings,
-      presets: settings.presets.map((p) =>
-        p.id === activePreset.id ? { ...p, regexScripts: nextRx } : p
-      ),
-    };
-    setSettings(nextSettings);
-    await saveSettings(nextSettings);
+  const handleSaveTheme = async (theme: AppTheme) => {
+    await saveTheme(theme);
+    setThemes((prev) => {
+      const exists = prev.some((t) => t.id === theme.id);
+      return exists ? prev.map((t) => (t.id === theme.id ? theme : t)) : [theme, ...prev];
+    });
+  };
+
+  const handleDeleteTheme = async (id: string) => {
+    await deleteTheme(id);
+    setThemes((prev) => prev.filter((t) => t.id !== id));
+    if (settings.activeThemeId === id) {
+      await handleSaveSettings({ ...settings, activeThemeId: '' });
+    }
   };
 
   const handleUpdateLatestMvu = async (nextStatData: Record<string, unknown>) => {
@@ -657,27 +682,29 @@ export default function App() {
     await saveSettings(next);
   };
 
-  const handleQuickPresetChange = async (presetId: string) => {
-    const next = { ...settings, activePresetId: presetId };
-    setSettings(next);
-    await saveSettings(next);
-  };
+  // 计算主题背景与输入框样式
+  const stageBgStyle: CSSProperties | undefined = useMemo(() => {
+    if (!activeTheme) return undefined;
+    const bgColor = argbIntToCss(activeTheme.config.background?.color);
+    return bgColor ? { backgroundColor: bgColor } : undefined;
+  }, [activeTheme]);
 
-  const openInspector = (tab: 'info' | 'lore' | 'regex' | 'mvu' | 'prompt') => {
-    setInspectorTab(tab);
-    setInspectorOpen(true);
-  };
+  const composerShellStyle: CSSProperties | undefined = useMemo(() => {
+    if (!activeTheme || scopedThemeCss) return undefined;
+    const c = activeTheme.config.console;
+    if (!c) return undefined;
+    const bg = argbIntToCss(c.color);
+    const fg = argbIntToCss(c.fontColor);
+    return {
+      backgroundColor: bg,
+      backdropFilter: typeof c.blur === 'number' ? `blur(${c.blur}px)` : undefined,
+      borderRadius: typeof c.radius === 'number' ? `${Math.max(12, c.radius * 2)}px` : undefined,
+      color: fg,
+    };
+  }, [activeTheme, scopedThemeCss]);
 
-  const openLibrary = (tab: 'presets' | 'worldbooks' | 'regex') => {
-    setLibraryTab(tab);
-    setLibraryOpen(true);
-  };
-
-  const cardEnabledLore = activeCard?.character_book?.entries.filter((e) => e.enabled).length || 0;
-  const attachedEnabledLore = attachedWorldbooks.reduce(
-    (s, w) => s + w.entries.filter((e) => e.enabled).length,
-    0
-  );
+  const showCharAvatarBg =
+    Boolean(activeTheme && !activeTheme.backgroundDataUrl && activeTheme.config.background?.charAvatar && activeCard?.avatarDataUrl);
 
   return (
     <div
@@ -688,6 +715,8 @@ export default function App() {
         handleImportFiles(e.dataTransfer.files);
       }}
     >
+      {scopedThemeCss && <style id="pocket-tavern-theme-css">{scopedThemeCss}</style>}
+
       {/* 移动端遮罩 */}
       {sidebarOpen && (
         <div
@@ -696,7 +725,7 @@ export default function App() {
         />
       )}
 
-      {/* 左侧边栏：角色库 & 存档 */}
+      {/* 左侧边栏：角色库 & 存档 & 左下角设置 */}
       <aside
         className={`fixed inset-y-0 left-0 z-40 flex w-72 flex-col border-r border-slate-800/80 bg-[#111520] transition-transform duration-200 lg:static lg:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
@@ -799,7 +828,6 @@ export default function App() {
                     </button>
                   </div>
 
-                  {/* 当前角色下的会话存档 */}
                   {selected && (
                     <div className="space-y-1 border-t border-slate-700/40 px-2 py-2">
                       <button
@@ -845,26 +873,14 @@ export default function App() {
           )}
         </div>
 
-        {/* 底部入口：预设/世界书/正则中心 + 系统设置 */}
-        <div className="space-y-2 border-t border-slate-800/80 p-3">
+        {/* 左下角：接口与备份设置（唯一入口，不与右上角重复） */}
+        <div className="border-t border-slate-800/80 p-3">
           <button
             type="button"
             onClick={() => {
-              openLibrary('presets');
+              setSettingsOpen(true);
               setSidebarOpen(false);
             }}
-            className="flex w-full items-center justify-between rounded-xl bg-indigo-600/15 px-3 py-2 text-xs text-indigo-200 ring-1 ring-indigo-500/30 hover:bg-indigo-600/25"
-          >
-            <span className="flex items-center gap-2">
-              <Layers className="h-4 w-4 text-indigo-400" />
-              预设 · 世界书 · 正则中心
-            </span>
-            <span className="text-[10px] text-indigo-300/80">导入</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
             className="flex w-full items-center justify-between rounded-xl bg-slate-800/70 px-3 py-2 text-xs text-slate-200 ring-1 ring-slate-700/60 hover:bg-slate-800"
           >
             <span className="flex items-center gap-2">
@@ -880,10 +896,37 @@ export default function App() {
         </div>
       </aside>
 
-      {/* 主聊天区 */}
-      <main className="flex min-w-0 flex-1 flex-col">
-        {/* 顶部栏 */}
-        <header className="flex items-center justify-between gap-2 border-b border-slate-800/80 bg-[#111520]/80 px-3 py-2.5 backdrop-blur sm:px-5">
+      {/* 主聊天舞台 */}
+      <main
+        id="tav-chat-stage"
+        style={stageBgStyle}
+        className="relative flex min-w-0 flex-1 flex-col overflow-hidden"
+      >
+        {/* 主题背景图层 */}
+        {activeTheme?.backgroundDataUrl && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-0 bg-cover bg-center"
+            style={{
+              backgroundImage: `url(${activeTheme.backgroundDataUrl})`,
+              opacity: activeTheme.config.background?.imageOpacity ?? 1,
+            }}
+          />
+        )}
+        {showCharAvatarBg && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-0 bg-cover bg-center"
+            style={{
+              backgroundImage: `url(${activeCard?.avatarDataUrl})`,
+              filter: 'blur(18px) brightness(0.45)',
+              transform: 'scale(1.1)',
+            }}
+          />
+        )}
+
+        {/* 顶部栏（精简版：只留模型切换 + 极简控制面板按钮，已删右上角齿轮） */}
+        <header className="relative z-10 flex items-center justify-between gap-2 border-b border-slate-800/60 bg-[#111520]/80 px-3 py-2.5 backdrop-blur-md sm:px-5">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
@@ -894,36 +937,21 @@ export default function App() {
             </button>
             <div className="min-w-0">
               <div className="truncate text-sm font-semibold text-slate-100">
-                {activeCard ? activeCard.name : '欢迎来到 Pocket Tavern'}
+                {activeCard ? activeCard.name : 'Pocket Tavern'}
               </div>
               <div className="truncate text-[11px] text-slate-400">
-                {activeCard
-                  ? `世界书已启用 ${cardEnabledLore + attachedEnabledLore} 条`
-                  : '请先在左侧导入一张 PNG 角色卡'}
+                {activePreset?.name}
+                {activeTheme ? ` · ${activeTheme.name}` : ''}
               </div>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            {/* 快捷切换预设 */}
-            <select
-              value={activePreset?.id || ''}
-              onChange={(e) => handleQuickPresetChange(e.target.value)}
-              className="hidden sm:block max-w-[160px] truncate rounded-lg border border-slate-700/80 bg-slate-900 px-2 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
-              title="快速切换对话预设"
-            >
-              {settings.presets.map((p) => (
-                <option key={p.id} value={p.id}>
-                  预设: {p.name}
-                </option>
-              ))}
-            </select>
-
+          <div className="flex shrink-0 items-center gap-2">
             {/* 快捷切换 API 接口 */}
             <select
               value={activeApi?.id || ''}
               onChange={(e) => handleQuickApiChange(e.target.value)}
-              className="max-w-[125px] sm:max-w-[180px] truncate rounded-lg border border-slate-700/80 bg-slate-900 px-2 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
+              className="max-w-[140px] sm:max-w-[200px] truncate rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
               title="快速切换模型接口"
             >
               {settings.apiProfiles.map((p) => (
@@ -933,40 +961,20 @@ export default function App() {
               ))}
             </select>
 
-            {activeCard && (
-              <button
-                type="button"
-                onClick={() => openInspector('lore')}
-                className="flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 ring-1 ring-slate-700 hover:bg-slate-700"
-                title="勾选世界书合集、正则与 MVU 变量"
-              >
-                <BookOpen className="h-3.5 w-3.5 text-indigo-400" />
-                <span className="hidden md:inline">世界书/变量</span>
-              </button>
-            )}
-
+            {/* 重做后的层叠控制按钮：打开预设 / 世界书 / 正则 / 主题四行菜单 */}
             <button
               type="button"
-              onClick={() => openLibrary('presets')}
-              className="rounded-lg bg-slate-800 p-1.5 text-slate-300 ring-1 ring-slate-700 hover:bg-slate-700"
-              title="预设 / 世界书 / 正则导入中心"
+              onClick={() => setHubOpen(true)}
+              className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-800/80 text-indigo-400 transition hover:bg-slate-700"
+              title="预设 / 世界书 / 正则 / 主题"
             >
-              <Layers className="h-4 w-4 text-indigo-400" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              className="rounded-lg bg-slate-800 p-1.5 text-slate-300 ring-1 ring-slate-700 hover:bg-slate-700"
-              title="接口与备份设置"
-            >
-              <Settings className="h-4 w-4" />
+              <Layers className="h-4 w-4" />
             </button>
           </div>
         </header>
 
         {/* 消息流 */}
-        <div className="flex-1 overflow-y-auto">
+        <div className="relative z-10 flex-1 overflow-y-auto">
           {!activeCard ? (
             <div className="flex h-full flex-col items-center justify-center p-6 text-center">
               <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-indigo-600/20 text-indigo-300 ring-1 ring-indigo-500/30">
@@ -974,7 +982,7 @@ export default function App() {
               </div>
               <h2 className="mb-2 text-lg font-semibold text-slate-100">把你的角色卡拖进来就能开玩</h2>
               <p className="mb-5 max-w-md text-xs leading-relaxed text-slate-400">
-                支持 V2 / V3 PNG 原图与 JSON 角色卡、完整 SillyTavern 预设、独立世界书合集挂载与勾选、全局正则脚本、HTML 状态栏沙盒及 MVU 变量更新。
+                点击右上角层叠按钮可随时切换预设、挂载勾选世界书、管理正则与更换 `.thm` 主题；接口与备份在左侧栏左下角设置。
               </p>
               <div className="flex flex-wrap justify-center gap-3">
                 <button
@@ -986,22 +994,15 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => openLibrary('presets')}
+                  onClick={() => setHubOpen(true)}
                   className="flex items-center gap-2 rounded-xl bg-slate-800 px-4 py-2.5 text-xs font-medium text-slate-200 ring-1 ring-slate-700 hover:bg-slate-700"
                 >
-                  <Layers className="h-4 w-4" /> 导入预设/世界书/正则
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSettingsOpen(true)}
-                  className="flex items-center gap-2 rounded-xl bg-slate-800 px-4 py-2.5 text-xs font-medium text-slate-200 ring-1 ring-slate-700 hover:bg-slate-700"
-                >
-                  <Settings className="h-4 w-4" /> 配置 API Key
+                  <Layers className="h-4 w-4 text-indigo-400" /> 预设 / 世界书 / 正则 / 主题
                 </button>
               </div>
             </div>
           ) : (
-            <div className="mx-auto max-w-4xl divide-y divide-slate-800/50 pb-6">
+            <div className="mx-auto max-w-4xl pb-6">
               {(activeChat?.messages || []).map((msg, idx) => (
                 <MessageBubble
                   key={msg.id}
@@ -1010,6 +1011,7 @@ export default function App() {
                   allMessages={activeChat?.messages || []}
                   card={activeCard}
                   extraRegexScripts={extraDisplayRegexScripts}
+                  activeTheme={activeTheme}
                   userName={settings.userName}
                   userPersona={settings.userPersona}
                   chatVariables={activeChat?.chatVariables || {}}
@@ -1027,28 +1029,35 @@ export default function App() {
           )}
         </div>
 
-        {/* 底部输入区 */}
+        {/* 底部输入区（兼容 .tav-composer-shell 类名与 Tavo console 配色） */}
         {activeCard && (
-          <div className="border-t border-slate-800/80 bg-[#111520]/90 px-3 py-3 sm:px-5">
-            <div className="mx-auto flex max-w-4xl items-end gap-2">
-              <textarea
-                rows={2}
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    sendMessage();
-                  }
-                }}
-                placeholder={`以「${settings.userName}」的身份输入对话或行动...（Enter 发送，Shift+Enter 换行）`}
-                className="max-h-40 min-h-[48px] flex-1 resize-none rounded-2xl border border-slate-700/80 bg-slate-900/90 px-4 py-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
-              />
+          <div className="relative z-10 px-3 py-3 sm:px-5">
+            <div
+              style={composerShellStyle}
+              className={`tav-composer-shell mx-auto flex max-w-4xl items-end gap-2 rounded-2xl border p-2 ${
+                activeTheme ? 'border-white/15 bg-slate-900/50 backdrop-blur-md' : 'border-slate-700/80 bg-[#111520]/90'
+              }`}
+            >
+              <div className="tav-composer flex flex-1 items-end">
+                <textarea
+                  rows={2}
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      sendMessage();
+                    }
+                  }}
+                  placeholder={`以「${settings.userName}」的身份输入对话或行动...`}
+                  className="tav-composer-input max-h-40 min-h-[44px] w-full flex-1 resize-none bg-transparent px-2.5 py-2 text-sm text-inherit placeholder:text-slate-400/70 focus:outline-none"
+                />
+              </div>
               {streamingMsgId ? (
                 <button
                   type="button"
                   onClick={() => abortRef.current?.abort()}
-                  className="flex h-12 shrink-0 items-center gap-1.5 rounded-2xl bg-rose-600 px-4 text-xs font-medium text-white hover:bg-rose-500"
+                  className="tav-composer-stop-icon flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 text-xs font-medium text-white hover:bg-rose-500"
                 >
                   <Square className="h-3.5 w-3.5 fill-current" /> 停止
                 </button>
@@ -1057,10 +1066,9 @@ export default function App() {
                   type="button"
                   onClick={() => sendMessage()}
                   disabled={!input.trim()}
-                  className="flex h-12 shrink-0 items-center gap-1.5 rounded-2xl bg-indigo-600 px-4 text-xs font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="tav-composer-send-icon flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 text-xs font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <Send className="h-4 w-4" />
-                  <span className="hidden sm:inline">发送</span>
                 </button>
               )}
             </div>
@@ -1075,7 +1083,7 @@ export default function App() {
         </div>
       )}
 
-      {/* 设置弹窗 */}
+      {/* 左下角触发的接口与备份设置弹窗 */}
       {settingsOpen && (
         <SettingsModal
           settings={settings}
@@ -1085,47 +1093,33 @@ export default function App() {
         />
       )}
 
-      {/* 预设 / 世界书 / 正则资源中心 */}
-      {libraryOpen && (
-        <ResourceLibraryModal
-          initialTab={libraryTab}
+      {/* 右上角层叠按钮触发的统一控制面板（预设/世界书/正则/主题/卡片工具） */}
+      {hubOpen && (
+        <ControlHubModal
           settings={settings}
           worldbooks={worldbooks}
           globalRegexScripts={globalRegexScripts}
+          themes={themes}
           activeCard={activeCard}
+          messages={activeChat?.messages || []}
+          attachedWorldbookIds={attachedWorldbookIds}
+          lastPromptPreview={lastPromptPreview}
+          lastActivatedLore={lastActivatedLore}
           onUpdateSettings={async (next) => {
             setSettings(next);
             await saveSettings(next);
           }}
+          onUpdateCard={handleUpdateCard}
           onSaveWorldbook={handleSaveWorldbook}
           onDeleteWorldbook={handleDeleteWorldbook}
+          onToggleAttachWorldbook={handleToggleAttachWorldbook}
           onSaveGlobalRegexBatch={handleSaveGlobalRegexBatch}
           onToggleGlobalRegex={handleToggleGlobalRegex}
           onDeleteGlobalRegex={handleDeleteGlobalRegex}
-          onClose={() => setLibraryOpen(false)}
-        />
-      )}
-
-      {/* 卡片与世界书合集检视弹窗 */}
-      {inspectorOpen && activeCard && (
-        <CardInspectorModal
-          initialTab={inspectorTab}
-          card={activeCard}
-          messages={activeChat?.messages || []}
-          worldbooks={worldbooks}
-          attachedWorldbookIds={attachedWorldbookIds}
-          globalRegexScripts={globalRegexScripts}
-          presetRegexScripts={activePreset?.regexScripts || []}
-          lastPromptPreview={lastPromptPreview}
-          lastActivatedLore={lastActivatedLore}
-          onUpdateCard={handleUpdateCard}
-          onSaveWorldbook={handleSaveWorldbook}
-          onToggleAttachWorldbook={handleToggleAttachWorldbook}
-          onToggleGlobalRegex={handleToggleGlobalRegex}
-          onTogglePresetRegex={handleTogglePresetRegex}
+          onSaveTheme={handleSaveTheme}
+          onDeleteTheme={handleDeleteTheme}
           onUpdateLatestMvu={handleUpdateLatestMvu}
-          onOpenResourceLibrary={(t) => openLibrary(t)}
-          onClose={() => setInspectorOpen(false)}
+          onClose={() => setHubOpen(false)}
         />
       )}
     </div>
