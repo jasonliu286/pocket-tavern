@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build:plugins": "npm --prefix plugins-src/baibai-book run build",
+    "build:plugins": "node scripts/build-plugins.mjs",
     "build": "npm run build:plugins && tsc -b && vite build",
     "preview": "vite preview"
   },
