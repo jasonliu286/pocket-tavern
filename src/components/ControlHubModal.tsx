@@ -1303,7 +1303,7 @@ export function ControlHubModal({
                           </span>
                           <span className="text-[11px] text-[#71717A]">{m.source}</span>
                         </div>
-                        <pre className="max-h-48 overflow-auto whitespace-pre-wrap font-sans text-[11px] text-[#3F3F46]">
+                        <pre className="max-h-48 overflow-auto whitespace-pre-wrap text-[11px] text-[#3F3F46]">
                           {m.content}
                         </pre>
                       </div>

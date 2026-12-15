@@ -9,16 +9,20 @@
 }
 
 :root {
-  --ui-font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
-  --dialogue-font: "TsangerJinKai", "仓耳今楷", "TsangerJinKai02-W04", "LXGW WenKai", "Kaiti SC", STKaiti, KaiTi, serif;
+  --app-font: "TsangerJinKai", "仓耳今楷", "TsangerJinKai02-W04", "LXGW WenKai", "Kaiti SC", STKaiti, KaiTi, serif;
+  --ui-font: var(--app-font);
+  --dialogue-font: var(--app-font);
   --llf-hl-hex: #8C5122;
   --llf-hl-rgb: 140, 81, 34;
 }
 
 @layer base {
+  html, body, #root, button, input, select, textarea {
+    font-family: var(--app-font);
+  }
+
   html, body, #root {
     height: 100%;
-    font-family: var(--ui-font);
     color: #18181B;
     background-color: #FAF9F6;
   }

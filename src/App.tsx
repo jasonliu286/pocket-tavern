@@ -47,7 +47,14 @@ import { streamChatCompletion } from './lib/llmClient';
 import { MessageBubble } from './components/MessageBubble';
 import { SettingsModal } from './components/SettingsModal';
 import { ControlHubModal } from './components/ControlHubModal';
+import { GreetingPickerModal } from './components/GreetingPickerModal';
 import type { SandboxActionEvent } from './components/SandboxFrame';
+
+interface GreetingModalTask {
+  card: CharacterCard;
+  greetings: string[];
+  mode: 'import' | 'new-chat';
+}
 
 function isConfiguredApi(p: ApiProfile): boolean {
   if (p.apiKey.trim().length > 0) return true;
@@ -55,19 +62,24 @@ function isConfiguredApi(p: ApiProfile): boolean {
   return false;
 }
 
-function createSessionForCard(card: CharacterCard): ChatSession {
-  const swipes = [card.first_mes, ...(card.alternate_greetings || [])].filter(
-    (s) => typeof s === 'string' && s.length > 0
+function getCardGreetings(card: CharacterCard): string[] {
+  return [card.first_mes, ...(card.alternate_greetings || [])].filter(
+    (s) => typeof s === 'string' && s.trim().length > 0
   );
+}
+
+function createSessionForCard(card: CharacterCard, greetingIndex = 0): ChatSession {
+  const greetings = getCardGreetings(card);
+  const chosenGreeting = greetings[greetingIndex] ?? greetings[0] ?? '';
   const initialMvu = initializeMvuData(card);
   const messages: ChatMessage[] = [];
-  if (swipes.length > 0) {
+  if (chosenGreeting) {
     messages.push({
       id: crypto.randomUUID(),
       role: 'assistant',
       name: card.name,
-      content: swipes[0],
-      swipes,
+      content: chosenGreeting,
+      swipes: [chosenGreeting],
       swipeId: 0,
       mvuData: initialMvu,
       timestamp: Date.now(),
@@ -99,6 +111,7 @@ export default function App() {
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true); // 桌面端折叠
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [hubOpen, setHubOpen] = useState(false);
+  const [greetingQueue, setGreetingQueue] = useState<GreetingModalTask[]>([]);
   const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
   const [toast, setToast] = useState<string>('');
   const [lastPromptPreview, setLastPromptPreview] = useState<PromptPreviewMessage[]>([]);
@@ -205,20 +218,30 @@ export default function App() {
   const handleImportFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     let lastCard: CharacterCard | null = null;
+    const pendingGreetingTasks: GreetingModalTask[] = [];
     for (const file of Array.from(files)) {
       try {
         const card = await parseCharacterFile(file);
         await saveCard(card);
-        const session = createSessionForCard(card);
-        await saveChat(session);
         setCards((prev) => [card, ...prev]);
-        setChats((prev) => [session, ...prev]);
         lastCard = card;
         setActiveCardId(card.id);
-        setActiveChatId(session.id);
+
+        const greetings = getCardGreetings(card);
+        if (greetings.length > 1) {
+          pendingGreetingTasks.push({ card, greetings, mode: 'import' });
+        } else {
+          const session = createSessionForCard(card, 0);
+          await saveChat(session);
+          setChats((prev) => [session, ...prev]);
+          setActiveChatId(session.id);
+        }
       } catch (err) {
         showToast(err instanceof Error ? err.message : `导入 ${file.name} 失败`);
       }
+    }
+    if (pendingGreetingTasks.length > 0) {
+      setGreetingQueue((prev) => [...prev, ...pendingGreetingTasks]);
     }
     if (lastCard) {
       showToast(`已导入「${lastCard.name}」`);
@@ -227,11 +250,39 @@ export default function App() {
   };
 
   const handleNewChat = async (card: CharacterCard) => {
-    const session = createSessionForCard(card);
+    const greetings = getCardGreetings(card);
+    if (greetings.length > 1) {
+      setGreetingQueue([{ card, greetings, mode: 'new-chat' }]);
+      setSidebarOpen(false);
+      return;
+    }
+    const session = createSessionForCard(card, 0);
     await persistChat(session);
     setActiveCardId(card.id);
     setActiveChatId(session.id);
     setSidebarOpen(false);
+  };
+
+  const activeGreetingTask = greetingQueue[0] || null;
+
+  const handleConfirmGreeting = async (selectedIndex: number) => {
+    if (!activeGreetingTask) return;
+    const session = createSessionForCard(activeGreetingTask.card, selectedIndex);
+    await persistChat(session);
+    setActiveCardId(activeGreetingTask.card.id);
+    setActiveChatId(session.id);
+    setGreetingQueue((prev) => prev.slice(1));
+  };
+
+  const handleCancelGreeting = async () => {
+    if (!activeGreetingTask) return;
+    if (activeGreetingTask.mode === 'import') {
+      const session = createSessionForCard(activeGreetingTask.card, 0);
+      await persistChat(session);
+      setActiveCardId(activeGreetingTask.card.id);
+      setActiveChatId(session.id);
+    }
+    setGreetingQueue((prev) => prev.slice(1));
   };
 
   const handleSelectCard = async (card: CharacterCard) => {
@@ -1019,6 +1070,21 @@ export default function App() {
           onDeleteGlobalRegex={handleDeleteGlobalRegex}
           onUpdateLatestMvu={handleUpdateLatestMvu}
           onClose={() => setHubOpen(false)}
+        />
+      )}
+
+      {/* 多开场白角色卡导入/新建时的开场白选择弹窗 */}
+      {activeGreetingTask && (
+        <GreetingPickerModal
+          card={activeGreetingTask.card}
+          greetings={activeGreetingTask.greetings}
+          userName={settings.userName}
+          userPersona={settings.userPersona}
+          globalVariables={settings.globalVariables}
+          extraRegexScripts={extraDisplayRegexScripts}
+          mode={activeGreetingTask.mode}
+          onConfirm={handleConfirmGreeting}
+          onCancel={handleCancelGreeting}
         />
       )}
     </div>

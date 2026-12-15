@@ -274,12 +274,19 @@ export function buildSandboxSrcDoc(rawHtml: string, snapshot: SandboxSnapshot, f
 <script src="https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/lodash@4.17.21/lodash.min.js"></script>
 <style>
+  @font-face {
+    font-family: "TsangerJinKai";
+    src: url("https://cdn.jsdelivr.net/gh/tw93/Kami@main/assets/fonts/TsangerJinKai02-W04.ttf") format("truetype");
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+  }
   html, body {
     margin: 0;
     padding: 0;
     background: transparent;
     color: #e2e8f0;
-    font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans SC', sans-serif;
+    font-family: "TsangerJinKai", "仓耳今楷", "TsangerJinKai02-W04", "LXGW WenKai", "Kaiti SC", STKaiti, KaiTi, serif;
   }
 </style>
 `;
