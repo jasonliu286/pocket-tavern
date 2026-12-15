@@ -42,7 +42,7 @@ export function SandboxFrame({ html, snapshot, onAction }: SandboxFrameProps) {
   }, [frameId]);
 
   return (
-    <div className="my-2.5 w-full overflow-hidden rounded-xl border border-[#256E34]/15 bg-white/55">
+    <div className="my-2.5 w-full overflow-hidden rounded-xl border border-[#E4E2DC] bg-white">
       <iframe
         ref={iframeRef}
         title={`card-sandbox-${frameId}`}

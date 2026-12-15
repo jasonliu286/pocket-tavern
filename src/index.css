@@ -9,20 +9,18 @@
 }
 
 :root {
-  --llf-font: "TsangerJinKai", "仓耳今楷", "TsangerJinKai02-W04", "LXGW WenKai", "Kaiti SC", STKaiti, KaiTi, serif;
-  --llf-text: #256E34;
-  --llf-deep: #164620;
-  --llf-muted: #4e7a57;
+  --ui-font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+  --dialogue-font: "TsangerJinKai", "仓耳今楷", "TsangerJinKai02-W04", "LXGW WenKai", "Kaiti SC", STKaiti, KaiTi, serif;
   --llf-hl-hex: #8C5122;
   --llf-hl-rgb: 140, 81, 34;
-  --llf-border: rgba(37, 110, 52, 0.16);
 }
 
 @layer base {
   html, body, #root {
     height: 100%;
-    font-family: var(--llf-font);
-    color: var(--llf-text);
+    font-family: var(--ui-font);
+    color: #18181B;
+    background-color: #FAF9F6;
   }
 
   ::-webkit-scrollbar {
@@ -35,31 +33,25 @@
   }
 
   ::-webkit-scrollbar-thumb {
-    background: rgba(37, 110, 52, 0.22);
+    background: rgba(24, 24, 27, 0.16);
     border-radius: 9999px;
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(37, 110, 52, 0.45);
+    background: rgba(24, 24, 27, 0.32);
   }
 }
 
-/* ============ 极简薄巧 · 聊天主区域排版 ============ */
-.tav-bubble,
-.tav-bubble-content,
-.tav-bubble-content-body,
+/* ============ 对话正文专用仓耳今楷字体（其余界面保持原无衬线字体） ============ */
+.tav-bubble .tav-bubble-content-body,
+.tav-user-bubble .tav-user-bubble-content-body,
 .tav-message-content,
-.tav-message-content p,
-.tav-user-bubble,
-.tav-user-bubble-content,
-.tav-user-bubble-content-body,
-.tav-speaker-name,
-.tav-composer-input {
-  font-family: var(--llf-font);
+.tav-message-content p {
+  font-family: var(--dialogue-font);
 }
 
 .tav-bubble .tav-bubble-content-body {
-  color: var(--llf-text);
+  color: #27272A;
   font-size: 15.5px;
   line-height: 1.65;
   letter-spacing: 0.35px;
@@ -67,22 +59,22 @@
 }
 
 .tav-user-bubble .tav-user-bubble-content-body {
-  color: var(--llf-text);
+  color: #18181B;
   font-size: 15px;
-  line-height: 1.48;
+  line-height: 1.55;
   text-align: left;
 }
 
 .tav-speaker-name {
-  font-size: 14px;
+  font-family: var(--ui-font);
+  font-size: 13px;
   font-weight: 600;
-  letter-spacing: 0.6px;
-  color: var(--llf-deep);
+  color: #18181B;
 }
 
 .tav-avatar img {
   border-radius: 9999px;
-  border: 1px solid rgba(37, 110, 52, 0.28);
+  border: 1px solid #E4E2DC;
 }
 
 /* 引用高亮（对话 “...” 「...」 "..."） */
@@ -104,16 +96,16 @@
   content: none;
 }
 
-/* 旁白/动作括号高亮（（...） (...) *...*） */
+/* 旁白/动作括号（（...） (...) *...*） */
 .tav-message-content .tav-tone,
 .tav-message-content em {
-  color: var(--llf-muted);
+  color: #71717A;
   font-style: normal;
 }
 
 .tav-user-bubble .tav-message-content .tav-tone,
 .tav-user-bubble .tav-message-content em {
-  color: #2d5a3c;
+  color: #52525B;
   font-style: italic;
 }
 
@@ -126,36 +118,38 @@
 }
 
 .prose-tavern details {
-  border: 1px solid rgba(37, 110, 52, 0.18);
+  border: 1px solid #E4E2DC;
   border-radius: 0.625rem;
   padding: 0.55rem 0.85rem;
   margin: 0.65rem 0;
-  background: rgba(255, 255, 255, 0.45);
+  background: #F3F2EE;
 }
 
 .prose-tavern summary {
   cursor: pointer;
-  color: var(--llf-muted);
+  color: #52525B;
+  font-family: var(--ui-font);
   font-size: 0.85rem;
   font-weight: 600;
   user-select: none;
 }
 
 .prose-tavern pre {
-  background: rgba(255, 255, 255, 0.65);
-  border: 1px solid rgba(37, 110, 52, 0.16);
-  color: var(--llf-deep);
+  background: #F3F2EE;
+  border: 1px solid #E4E2DC;
+  color: #27272A;
   border-radius: 0.625rem;
   padding: 0.75rem;
   overflow-x: auto;
+  font-family: Consolas, monospace;
   font-size: 0.85rem;
 }
 
 .prose-tavern code {
   font-family: Consolas, monospace;
   font-size: 0.9em;
-  background: rgba(37, 110, 52, 0.08);
-  color: var(--llf-deep);
+  background: rgba(24, 24, 27, 0.06);
+  color: #27272A;
   padding: 2px 5px;
   border-radius: 4px;
 }
@@ -163,10 +157,10 @@
 .prose-tavern blockquote {
   margin: 10px 0;
   padding: 4px 12px;
-  background: rgba(37, 110, 52, 0.04);
-  border-left: 2.5px solid rgba(37, 110, 52, 0.45);
+  background: #F3F2EE;
+  border-left: 2.5px solid #D5D1C8;
   border-radius: 0 4px 4px 0;
-  color: var(--llf-muted);
+  color: #52525B;
   font-size: 14.5px;
   line-height: 1.5;
 }
@@ -175,7 +169,7 @@
   border: none;
   height: 1px;
   margin: 16px auto;
-  background: linear-gradient(90deg, transparent, rgba(37, 110, 52, 0.22), transparent);
+  background: #E6E4DE;
 }
 
 .prose-tavern img {
@@ -184,22 +178,20 @@
   margin: 0.5rem 0;
 }
 
-/* 毛玻璃输入框 */
+/* 输入框维持原暖纸张简约样式与无衬线字体 */
 .tav-composer-shell {
-  background: rgba(255, 255, 255, 0.65);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(37, 110, 52, 0.14);
-  border-radius: 24px;
-  box-shadow: inset 0 1px 3px rgba(255, 255, 255, 0.9),
-              0 6px 18px rgba(37, 110, 52, 0.06);
+  background: #FFFFFF;
+  border: 1px solid #E2DFD7;
+  border-radius: 1rem;
+  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.04);
 }
 
 .tav-composer-input {
-  color: var(--llf-deep);
-  caret-color: var(--llf-text);
+  font-family: var(--ui-font);
+  color: #18181B;
+  caret-color: #18181B;
 }
 
 .tav-composer-input::placeholder {
-  color: rgba(37, 110, 52, 0.45);
+  color: #A1A1AA;
 }
