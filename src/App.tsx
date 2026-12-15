@@ -49,6 +49,7 @@ import { MessageBubble } from './components/MessageBubble';
 import { SettingsModal } from './components/SettingsModal';
 import { ControlHubModal } from './components/ControlHubModal';
 import { GreetingPickerModal } from './components/GreetingPickerModal';
+import { InspirationModal, type InspirationTab } from './components/InspirationModal';
 import { PluginsModal } from './components/PluginsModal';
 import type { SandboxActionEvent } from './components/SandboxFrame';
 import {
@@ -123,6 +124,8 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [hubOpen, setHubOpen] = useState(false);
   const [pluginsOpen, setPluginsOpen] = useState(false);
+  const [inspirationOpen, setInspirationOpen] = useState(false);
+  const [inspirationTab, setInspirationTab] = useState<InspirationTab | undefined>(undefined);
   const [bootstrapped, setBootstrapped] = useState(false);
   const [greetingQueue, setGreetingQueue] = useState<GreetingModalTask[]>([]);
   const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
@@ -265,7 +268,13 @@ export default function App() {
           },
           onCommitSettings: async (extSettings) => {
             setSettings((prev) => {
-              const next = { ...prev, extensionSettings: extSettings };
+              const next = {
+                ...prev,
+                extensionSettings: {
+                  ...(prev.extensionSettings ?? {}),
+                  ...extSettings,
+                },
+              };
               void saveSettings(next);
               return next;
             });
@@ -1191,7 +1200,62 @@ export default function App() {
       {pluginsOpen && (
         <PluginsModal
           hasActiveChat={Boolean(activeChat)}
+          settings={settings}
+          activeApi={activeApi}
+          onOpenInspiration={(tab) => {
+            setInspirationTab(tab);
+            setInspirationOpen(true);
+          }}
           onClose={() => setPluginsOpen(false)}
+        />
+      )}
+
+      {/* 第二个插件：灵感推演 */}
+      {inspirationOpen && (
+        <InspirationModal
+          initialTab={inspirationTab}
+          card={activeCard}
+          chat={activeChat}
+          preset={activePreset || null}
+          worldbooks={worldbooks}
+          settings={settings}
+          activeApi={activeApi}
+          onSaveExtensionSettings={async (nextExt) => {
+            setSettings((prev) => {
+              const next = {
+                ...prev,
+                extensionSettings: {
+                  ...(prev.extensionSettings ?? {}),
+                  ...nextExt,
+                },
+              };
+              void saveSettings(next);
+              return next;
+            });
+          }}
+          onSaveChatMetadata={async (chatId, nextMeta) => {
+            setChats((prev) =>
+              prev.map((c) => {
+                if (c.id !== chatId) return c;
+                const updated: ChatSession = {
+                  ...c,
+                  chatMetadata: {
+                    ...(c.chatMetadata ?? {}),
+                    ...nextMeta,
+                  },
+                  updatedAt: Date.now(),
+                };
+                void saveChat(updated);
+                return updated;
+              })
+            );
+          }}
+          onFillInput={(text) => setInput(text)}
+          onSendToChat={async (text) => {
+            await sendMessage(text);
+          }}
+          onShowToast={showToast}
+          onClose={() => setInspirationOpen(false)}
         />
       )}
 

@@ -79,6 +79,15 @@ export const BUILTIN_PLUGINS: BuiltinPluginDescriptor[] = [
       '自动摘要与多层压缩森林、故事时间线锚点、物品/场景/NPC/生活档案与认知隔离台账、自定义变量树以及浏览器本地向量记忆召回。',
     tags: ['长期记忆', '自动摘要', '状态台账', '向量召回'],
   },
+  {
+    id: 'pt-story-inspiration',
+    name: '灵感推演',
+    version: '4.21.5',
+    author: 'Catty (Galaxy Tool 移植)',
+    summary:
+      '包含「剧情灵感」与「我怎么回」三路推演、单条微调与直接发送，支持跟随主模型或独立第二 API 及省量/均衡/质量三档预算。',
+    tags: ['剧情灵感', '我怎么回', '独立API', '三档预算'],
+  },
 ];
 
 export interface PluginHostCallbacks {
@@ -827,7 +836,7 @@ export function syncPluginHostState(next: HostState): void {
   if (next.settings.extensionSettings && typeof next.settings.extensionSettings === 'object') {
     const incoming = next.settings.extensionSettings;
     for (const key of Object.keys(incoming)) {
-      if (!(key in stExtensionSettingsBuffer)) {
+      if (!(key in stExtensionSettingsBuffer) || key === 'pt_story_inspiration') {
         stExtensionSettingsBuffer[key] = deepClone(incoming[key]);
       }
     }
