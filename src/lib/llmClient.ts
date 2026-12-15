@@ -153,7 +153,18 @@ export async function streamChatCompletion(
       };
 
   try {
-    const res = await performRequest(targetUrl, headers, payload, profile, proxyAccessPassword, signal);
+    let res = await performRequest(targetUrl, headers, payload, profile, proxyAccessPassword, signal);
+    if (!res.ok && isGeminiNative && (res.status === 401 || res.status === 403)) {
+      const sep = targetUrl.includes('?') ? '&' : '?';
+      res = await performRequest(
+        `${targetUrl}${sep}key=${encodeURIComponent(profile.apiKey.trim())}`,
+        { 'Content-Type': 'application/json' },
+        payload,
+        profile,
+        proxyAccessPassword,
+        signal
+      );
+    }
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
       throw new Error(`接口请求失败 (${res.status}): ${errText.slice(0, 400) || res.statusText}`);
@@ -249,6 +260,112 @@ export async function streamChatCompletion(
     }
     callbacks.onError(err instanceof Error ? err : new Error(String(err)));
   }
+}
+
+function normalizeGeminiModelsEndpoint(baseUrl: string): string {
+  const trimmed = baseUrl.trim().replace(/\/+$/, '');
+  if (/\/models$/i.test(trimmed)) return trimmed;
+  if (/\/v1beta$/i.test(trimmed) || /\/v1$/i.test(trimmed)) {
+    return `${trimmed}/models`;
+  }
+  return `${trimmed}/v1beta/models`;
+}
+
+function normalizeOpenAiModelsEndpoint(baseUrl: string): string {
+  const trimmed = baseUrl.trim().replace(/\/+$/, '');
+  if (/\/models$/i.test(trimmed)) return trimmed;
+  if (/\/chat\/completions$/i.test(trimmed)) {
+    return trimmed.replace(/\/chat\/completions$/i, '/models');
+  }
+  if (/\/v1$/i.test(trimmed)) return `${trimmed}/models`;
+  return `${trimmed}/v1/models`;
+}
+
+async function performGetRequest(
+  targetUrl: string,
+  headers: Record<string, string>,
+  profile: ApiProfile,
+  proxyAccessPassword: string
+): Promise<Response> {
+  if (profile.useProxy) {
+    const proxyHeaders: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (proxyAccessPassword) {
+      proxyHeaders['x-access-password'] = proxyAccessPassword;
+    }
+    return fetch('/.netlify/functions/proxy', {
+      method: 'POST',
+      headers: proxyHeaders,
+      body: JSON.stringify({
+        targetUrl,
+        method: 'GET',
+        headers,
+      }),
+    });
+  }
+
+  return fetch(targetUrl, {
+    method: 'GET',
+    headers,
+  });
+}
+
+export async function fetchAvailableModels(
+  profile: ApiProfile,
+  proxyAccessPassword: string
+): Promise<string[]> {
+  if (!profile.baseUrl.trim() || !profile.apiKey.trim()) {
+    throw new Error('请先填写接口地址和 API 密钥');
+  }
+
+  const isGeminiNative = profile.kind === 'gemini-native';
+  const targetUrl = isGeminiNative
+    ? normalizeGeminiModelsEndpoint(profile.baseUrl)
+    : normalizeOpenAiModelsEndpoint(profile.baseUrl);
+
+  const key = profile.apiKey.trim();
+  const headers: Record<string, string> = isGeminiNative
+    ? { 'x-goog-api-key': key }
+    : { Authorization: `Bearer ${key}` };
+
+  let res = await performGetRequest(targetUrl, headers, profile, proxyAccessPassword);
+
+  // 部分 Gemini 中转站偏好 ?key=... 或 Bearer
+  if (!res.ok && isGeminiNative && (res.status === 401 || res.status === 403)) {
+    const sep = targetUrl.includes('?') ? '&' : '?';
+    res = await performGetRequest(
+      `${targetUrl}${sep}key=${encodeURIComponent(key)}`,
+      {},
+      profile,
+      proxyAccessPassword
+    );
+  }
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`拉取模型列表失败 (${res.status}): ${errText.slice(0, 200) || res.statusText}`);
+  }
+
+  const json = (await res.json()) as Record<string, unknown>;
+  const models: string[] = [];
+
+  if (Array.isArray(json.data)) {
+    for (const item of json.data) {
+      if (item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string') {
+        models.push((item as { id: string }).id);
+      }
+    }
+  }
+  if (Array.isArray(json.models)) {
+    for (const item of json.models) {
+      if (item && typeof item === 'object' && typeof (item as { name?: unknown }).name === 'string') {
+        models.push((item as { name: string }).name.replace(/^models\//, ''));
+      }
+    }
+  }
+
+  return Array.from(new Set(models)).sort((a, b) => a.localeCompare(b));
 }
 
 export async function testApiConnection(

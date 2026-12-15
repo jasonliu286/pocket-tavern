@@ -138,6 +138,7 @@ export type ProviderKind =
 export interface ApiProfile {
   id: string;
   name: string;
+  providerPreset?: 'custom' | 'deepseek' | 'google-gemini' | 'openai';
   kind: ProviderKind;
   baseUrl: string;
   apiKey: string;

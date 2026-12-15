@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Download,
@@ -6,6 +6,7 @@ import {
   EyeOff,
   Loader2,
   Plus,
+  RefreshCw,
   Server,
   Shield,
   Sliders,
@@ -14,8 +15,8 @@ import {
   X,
   AlertCircle,
 } from 'lucide-react';
-import type { ApiProfile, AppSettings, BackupBundle, ProviderKind } from '../types/tavern';
-import { testApiConnection } from '../lib/llmClient';
+import type { ApiProfile, AppSettings, BackupBundle } from '../types/tavern';
+import { fetchAvailableModels, testApiConnection } from '../lib/llmClient';
 import { exportFullBackup, importFullBackup } from '../lib/db';
 
 interface SettingsModalProps {
@@ -25,73 +26,15 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-const PROVIDER_TEMPLATES: Record<ProviderKind, Omit<ApiProfile, 'id'>> = {
-  'gemini-relay-openai': {
-    name: 'Gemini 中转站 (OpenAI格式)',
-    kind: 'gemini-relay-openai',
-    baseUrl: 'https://your-relay.example.com/v1',
-    apiKey: '',
-    model: 'gemini-2.5-pro',
-    useProxy: true,
-    stream: true,
-    temperature: 0.85,
-    topP: 0.95,
-    maxTokens: 8192,
-    contextLimit: 60000,
-    geminiDisableSafety: true,
-  },
-  'gemini-native': {
-    name: 'Gemini 中转站 (原生格式)',
-    kind: 'gemini-native',
-    baseUrl: 'https://your-relay.example.com',
-    apiKey: '',
-    model: 'gemini-2.5-pro',
-    useProxy: true,
-    stream: true,
-    temperature: 0.85,
-    topP: 0.95,
-    maxTokens: 8192,
-    contextLimit: 60000,
-    geminiDisableSafety: true,
-  },
-  'deepseek-official': {
-    name: 'DeepSeek 官方接口',
-    kind: 'deepseek-official',
-    baseUrl: 'https://api.deepseek.com/v1',
-    apiKey: '',
-    model: 'deepseek-chat',
-    useProxy: true,
-    stream: true,
-    temperature: 1.0,
-    topP: 0.95,
-    maxTokens: 8192,
-    contextLimit: 60000,
-    geminiDisableSafety: false,
-  },
-  'openai-relay': {
-    name: '通用中转站 (OpenAI格式)',
-    kind: 'openai-relay',
-    baseUrl: 'https://your-relay.example.com/v1',
-    apiKey: '',
-    model: 'claude-3-7-sonnet-20250219',
-    useProxy: true,
-    stream: true,
-    temperature: 0.85,
-    topP: 0.95,
-    maxTokens: 8192,
-    contextLimit: 60000,
-    geminiDisableSafety: false,
-  },
-};
+type ProviderPresetKey = 'custom' | 'google-gemini' | 'deepseek' | 'openai';
 
-const QUICK_MODELS = [
-  'gemini-2.5-pro',
-  'gemini-2.5-flash',
-  'deepseek-chat',
-  'deepseek-reasoner',
-  'claude-3-7-sonnet-20250219',
-  'gpt-4o',
-];
+function inferProviderPreset(api: ApiProfile): ProviderPresetKey {
+  if (api.providerPreset) return api.providerPreset;
+  if (api.baseUrl.includes('api.deepseek.com')) return 'deepseek';
+  if (api.baseUrl.includes('generativelanguage.googleapis.com')) return 'google-gemini';
+  if (api.baseUrl.includes('api.openai.com')) return 'openai';
+  return 'custom';
+}
 
 export function SettingsModal({ settings, onSave, onDataRestored, onClose }: SettingsModalProps) {
   const [tab, setTab] = useState<'api' | 'preset' | 'backup'>('api');
@@ -100,6 +43,12 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [backupMsg, setBackupMsg] = useState<string>('');
+
+  const [modelsList, setModelsList] = useState<string[]>([]);
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [modelsError, setModelsError] = useState('');
+  const [manualModelMode, setManualModelMode] = useState(false);
+
   const importInputRef = useRef<HTMLInputElement>(null);
 
   const activeApi =
@@ -107,21 +56,43 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
   const activePreset =
     draft.presets.find((p) => p.id === draft.activePresetId) || draft.presets[0];
 
-  const updateActiveApi = (patch: Partial<ApiProfile>) => {
-    setDraft((prev) => ({
-      ...prev,
-      apiProfiles: prev.apiProfiles.map((p) => (p.id === activeApi.id ? { ...p, ...patch } : p)),
-    }));
-  };
+  const updateActiveApi = useCallback(
+    (patch: Partial<ApiProfile>) => {
+      setDraft((prev) => ({
+        ...prev,
+        apiProfiles: prev.apiProfiles.map((p) =>
+          p.id === prev.activeApiId ? { ...p, ...patch } : p
+        ),
+      }));
+    },
+    []
+  );
 
-  const addApiProfile = (kind: ProviderKind) => {
-    const id = `${kind}-${Date.now()}`;
-    const tpl = PROVIDER_TEMPLATES[kind];
+  const handleAddNewApi = () => {
+    const id = `api-${Date.now()}`;
+    const newProfile: ApiProfile = {
+      id,
+      name: '新接口',
+      providerPreset: 'custom',
+      kind: 'openai-relay',
+      baseUrl: '',
+      apiKey: '',
+      model: '',
+      useProxy: true,
+      stream: true,
+      temperature: 0.85,
+      topP: 0.95,
+      maxTokens: 8192,
+      contextLimit: 60000,
+      geminiDisableSafety: true,
+    };
     setDraft((prev) => ({
       ...prev,
       activeApiId: id,
-      apiProfiles: [...prev.apiProfiles, { id, ...tpl }],
+      apiProfiles: [...prev.apiProfiles, newProfile],
     }));
+    setModelsList([]);
+    setModelsError('');
     setTestResult(null);
   };
 
@@ -133,7 +104,94 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
       apiProfiles: remaining,
       activeApiId: remaining[0].id,
     }));
+    setModelsList([]);
+    setModelsError('');
   };
+
+  const handleProviderChange = (provider: ProviderPresetKey) => {
+    if (provider === 'custom') {
+      updateActiveApi({ providerPreset: 'custom' });
+    } else if (provider === 'google-gemini') {
+      updateActiveApi({
+        providerPreset: 'google-gemini',
+        kind: 'gemini-native',
+        baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+      });
+    } else if (provider === 'deepseek') {
+      updateActiveApi({
+        providerPreset: 'deepseek',
+        kind: 'deepseek-official',
+        baseUrl: 'https://api.deepseek.com/v1',
+      });
+    } else if (provider === 'openai') {
+      updateActiveApi({
+        providerPreset: 'openai',
+        kind: 'openai-relay',
+        baseUrl: 'https://api.openai.com/v1',
+      });
+    }
+  };
+
+  const handleProtocolChange = (protocol: 'openai' | 'gemini') => {
+    if (protocol === 'gemini') {
+      updateActiveApi({ kind: 'gemini-native' });
+    } else {
+      const nextKind =
+        activeApi.providerPreset === 'deepseek' ? 'deepseek-official' : 'openai-relay';
+      updateActiveApi({ kind: nextKind });
+    }
+  };
+
+  const loadModels = useCallback(
+    async (profile: ApiProfile, proxyPwd: string) => {
+      if (!profile.baseUrl.trim() || !profile.apiKey.trim()) {
+        setModelsList([]);
+        setModelsError('');
+        return;
+      }
+      setLoadingModels(true);
+      setModelsError('');
+      try {
+        const list = await fetchAvailableModels(profile, proxyPwd);
+        setModelsList(list);
+        if (list.length > 0 && !profile.model.trim()) {
+          updateActiveApi({ model: list[0] });
+        }
+      } catch (err) {
+        setModelsList([]);
+        setModelsError(err instanceof Error ? err.message : '无法拉取模型列表');
+      } finally {
+        setLoadingModels(false);
+      }
+    },
+    [updateActiveApi]
+  );
+
+  // 当接口地址、密钥或协议变更且两者都已填写时，自动防抖拉取模型列表
+  useEffect(() => {
+    if (tab !== 'api' || !activeApi) return;
+    if (!activeApi.baseUrl.trim() || !activeApi.apiKey.trim()) {
+      setModelsList([]);
+      setModelsError('');
+      return;
+    }
+    if (activeApi.baseUrl.includes('your-relay.example.com')) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      loadModels(activeApi, draft.proxyAccessPassword);
+    }, 600);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    tab,
+    activeApi?.id,
+    activeApi?.baseUrl,
+    activeApi?.apiKey,
+    activeApi?.kind,
+    activeApi?.useProxy,
+    draft.proxyAccessPassword,
+  ]);
 
   const handleTest = async () => {
     setTesting(true);
@@ -191,6 +249,10 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
     onClose();
   };
 
+  const currentProvider = activeApi ? inferProviderPreset(activeApi) : 'custom';
+  const currentProtocol: 'openai' | 'gemini' =
+    activeApi?.kind === 'gemini-native' ? 'gemini' : 'openai';
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-3 backdrop-blur-[2px]"
@@ -243,153 +305,183 @@ export function SettingsModal({ settings, onSave, onDataRestored, onClose }: Set
         </div>
 
         {/* Body */}
-        <div className="flex-1 space-y-5 overflow-y-auto p-5 text-sm">
+        <div className="flex-1 space-y-4 overflow-y-auto p-5 text-sm">
           {tab === 'api' && activeApi && (
             <>
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-xs font-medium text-[#71717A]">当前激活配置</label>
-                  <div className="flex flex-wrap gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => addApiProfile('gemini-relay-openai')}
-                      className="flex items-center gap-1 rounded-lg border border-[#E4E2DC] bg-[#FAF9F6] px-2 py-1 text-[11px] text-[#3F3F46] hover:bg-[#F0EFEA]"
-                    >
-                      <Plus className="h-3 w-3" /> Gemini中转(OpenAI)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => addApiProfile('gemini-native')}
-                      className="flex items-center gap-1 rounded-lg border border-[#E4E2DC] bg-[#FAF9F6] px-2 py-1 text-[11px] text-[#3F3F46] hover:bg-[#F0EFEA]"
-                    >
-                      <Plus className="h-3 w-3" /> Gemini原生
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => addApiProfile('deepseek-official')}
-                      className="flex items-center gap-1 rounded-lg border border-[#E4E2DC] bg-[#FAF9F6] px-2 py-1 text-[11px] text-[#3F3F46] hover:bg-[#F0EFEA]"
-                    >
-                      <Plus className="h-3 w-3" /> DeepSeek官方
-                    </button>
-                  </div>
-                </div>
-                <div className="flex gap-2">
-                  <select
-                    value={activeApi.id}
-                    onChange={(e) => {
-                      setDraft((prev) => ({ ...prev, activeApiId: e.target.value }));
-                      setTestResult(null);
-                    }}
-                    className="flex-1 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 py-2 text-sm text-[#18181B] focus:border-[#18181B] focus:outline-none"
+              {/* 当前接口选择 + 新增/删除 */}
+              <div className="flex items-center gap-2">
+                <select
+                  value={activeApi.id}
+                  onChange={(e) => {
+                    setDraft((prev) => ({ ...prev, activeApiId: e.target.value }));
+                    setModelsList([]);
+                    setModelsError('');
+                    setTestResult(null);
+                  }}
+                  className="flex-1 rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 py-2 text-sm text-[#18181B] focus:border-[#18181B] focus:outline-none"
+                >
+                  {draft.apiProfiles.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name || '未命名接口'}
+                      {p.model ? ` · ${p.model}` : ''}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={handleAddNewApi}
+                  className="flex items-center gap-1 rounded-xl border border-[#E2DFD7] bg-white px-3 py-2 text-xs font-medium text-[#18181B] hover:bg-[#F3F2EE]"
+                >
+                  <Plus className="h-3.5 w-3.5" /> 新增
+                </button>
+                {draft.apiProfiles.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={removeActiveApi}
+                    className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] p-2 text-[#71717A] hover:border-rose-300 hover:text-rose-600"
+                    title="删除当前接口配置"
                   >
-                    {draft.apiProfiles.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} ({p.model})
-                      </option>
-                    ))}
-                  </select>
-                  {draft.apiProfiles.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={removeActiveApi}
-                      className="rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 text-[#71717A] hover:border-rose-300 hover:text-rose-600"
-                      title="删除当前接口配置"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  )}
-                </div>
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                )}
               </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {/* 图2风格的简洁垂直表单 */}
+              <div className="space-y-3.5">
                 <div>
-                  <label className="mb-1 block text-xs text-[#71717A]">配置名称</label>
+                  <label className="mb-1.5 block text-xs font-medium text-[#71717A]">名称</label>
                   <input
                     type="text"
                     value={activeApi.name}
                     onChange={(e) => updateActiveApi({ name: e.target.value })}
-                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 py-2 text-[#18181B] focus:border-[#18181B] focus:outline-none"
+                    placeholder="例如：Gemini3.8"
+                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#F5F4F0] px-3.5 py-2.5 text-sm text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
                   />
                 </div>
+
                 <div>
-                  <label className="mb-1 block text-xs text-[#71717A]">协议类型</label>
+                  <label className="mb-1.5 block text-xs font-medium text-[#71717A]">服务提供方</label>
                   <select
-                    value={activeApi.kind}
-                    onChange={(e) => updateActiveApi({ kind: e.target.value as ProviderKind })}
-                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 py-2 text-[#18181B] focus:border-[#18181B] focus:outline-none"
+                    value={currentProvider}
+                    onChange={(e) => handleProviderChange(e.target.value as ProviderPresetKey)}
+                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#F5F4F0] px-3.5 py-2.5 text-sm text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
                   >
-                    <option value="gemini-relay-openai">Gemini 中转站 (OpenAI 兼容)</option>
-                    <option value="gemini-native">Gemini 中转站 (原生 generateContent)</option>
-                    <option value="deepseek-official">DeepSeek 官方接口</option>
-                    <option value="openai-relay">通用中转站 (OpenAI 兼容)</option>
+                    <option value="custom">自定义</option>
+                    <option value="google-gemini">Google Gemini 官方</option>
+                    <option value="deepseek">DeepSeek 官方</option>
+                    <option value="openai">OpenAI 官方</option>
                   </select>
                 </div>
-              </div>
 
-              <div>
-                <label className="mb-1 block text-xs text-[#71717A]">
-                  接口地址 (Base URL)
-                  <span className="ml-2 text-[#A1A1AA]">
-                    {activeApi.kind === 'gemini-native'
-                      ? '填到域名或 /v1beta 即可'
-                      : '填到域名或 /v1 即可，会自动补全 /chat/completions'}
-                  </span>
-                </label>
-                <input
-                  type="text"
-                  value={activeApi.baseUrl}
-                  onChange={(e) => updateActiveApi({ baseUrl: e.target.value })}
-                  placeholder="https://api.deepseek.com/v1"
-                  className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 py-2 font-mono text-xs text-[#18181B] focus:border-[#18181B] focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs text-[#71717A]">API Key</label>
-                <div className="relative">
-                  <input
-                    type={showKey ? 'text' : 'password'}
-                    value={activeApi.apiKey}
-                    onChange={(e) => updateActiveApi({ apiKey: e.target.value })}
-                    placeholder="sk-..."
-                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] py-2 pr-10 pl-3 font-mono text-xs text-[#18181B] focus:border-[#18181B] focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowKey((v) => !v)}
-                    className="absolute top-1/2 right-2.5 -translate-y-1/2 text-[#71717A] hover:text-[#18181B]"
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-[#71717A]">协议</label>
+                  <select
+                    value={currentProtocol}
+                    onChange={(e) => handleProtocolChange(e.target.value as 'openai' | 'gemini')}
+                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#F5F4F0] px-3.5 py-2.5 text-sm text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
                   >
-                    {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
+                    <option value="openai">OpenAI 兼容</option>
+                    <option value="gemini">Google Gemini</option>
+                  </select>
                 </div>
-              </div>
 
-              <div>
-                <label className="mb-1 block text-xs text-[#71717A]">模型名称 (Model)</label>
-                <input
-                  type="text"
-                  value={activeApi.model}
-                  onChange={(e) => updateActiveApi({ model: e.target.value })}
-                  className="w-full rounded-xl border border-[#E2DFD7] bg-[#FAF9F6] px-3 py-2 font-mono text-xs text-[#18181B] focus:border-[#18181B] focus:outline-none"
-                />
-                <div className="mt-1.5 flex flex-wrap gap-1.5">
-                  {QUICK_MODELS.map((m) => (
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-[#71717A]">接口地址</label>
+                  <input
+                    type="text"
+                    value={activeApi.baseUrl}
+                    onChange={(e) => updateActiveApi({ baseUrl: e.target.value })}
+                    placeholder={
+                      currentProtocol === 'gemini'
+                        ? 'https://api3.gemai.cc/v1beta'
+                        : 'https://api.deepseek.com/v1'
+                    }
+                    className="w-full rounded-xl border border-[#E2DFD7] bg-[#F5F4F0] px-3.5 py-2.5 font-mono text-xs text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-[#71717A]">API 密钥</label>
+                  <div className="relative">
+                    <input
+                      type={showKey ? 'text' : 'password'}
+                      value={activeApi.apiKey}
+                      onChange={(e) => updateActiveApi({ apiKey: e.target.value })}
+                      placeholder="sk-..."
+                      className="w-full rounded-xl border border-[#E2DFD7] bg-[#F5F4F0] py-2.5 pr-10 pl-3.5 font-mono text-xs text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
+                    />
                     <button
-                      key={m}
                       type="button"
-                      onClick={() => updateActiveApi({ model: m })}
-                      className={`rounded-lg px-2 py-0.5 text-[11px] transition ${
-                        activeApi.model === m
-                          ? 'bg-[#18181B] text-white'
-                          : 'border border-[#E4E2DC] bg-[#FAF9F6] text-[#52525B] hover:bg-[#EFECE6]'
-                      }`}
+                      onClick={() => setShowKey((v) => !v)}
+                      className="absolute top-1/2 right-3 -translate-y-1/2 text-[#71717A] hover:text-[#18181B]"
                     >
-                      {m}
+                      {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
-                  ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label className="text-xs font-medium text-[#71717A]">模型</label>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => loadModels(activeApi, draft.proxyAccessPassword)}
+                        disabled={loadingModels || !activeApi.baseUrl.trim() || !activeApi.apiKey.trim()}
+                        className="flex items-center gap-1 text-[11px] text-[#52525B] hover:text-[#18181B] disabled:opacity-40"
+                      >
+                        <RefreshCw className={`h-3 w-3 ${loadingModels ? 'animate-spin' : ''}`} />
+                        {loadingModels ? '拉取中...' : '刷新模型列表'}
+                      </button>
+                      {modelsList.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setManualModelMode((v) => !v)}
+                          className="text-[11px] text-[#71717A] underline hover:text-[#18181B]"
+                        >
+                          {manualModelMode ? '切回下拉选择' : '手动填写'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {modelsList.length > 0 && !manualModelMode ? (
+                    <select
+                      value={activeApi.model}
+                      onChange={(e) => updateActiveApi({ model: e.target.value })}
+                      className="w-full rounded-xl border border-[#E2DFD7] bg-[#F5F4F0] px-3.5 py-2.5 font-mono text-xs text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
+                    >
+                      {activeApi.model && !modelsList.includes(activeApi.model) && (
+                        <option value={activeApi.model}>{activeApi.model}</option>
+                      )}
+                      {modelsList.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      value={activeApi.model}
+                      onChange={(e) => updateActiveApi({ model: e.target.value })}
+                      placeholder={
+                        loadingModels
+                          ? '正在从接口拉取可用模型...'
+                          : '填好接口地址和密钥后将自动拉取可选模型，也可直接输入'
+                      }
+                      className="w-full rounded-xl border border-[#E2DFD7] bg-[#F5F4F0] px-3.5 py-2.5 font-mono text-xs text-[#18181B] focus:border-[#18181B] focus:bg-white focus:outline-none"
+                    />
+                  )}
+                  {modelsError && (
+                    <p className="mt-1 text-[11px] text-amber-700">
+                      {modelsError}（你仍可直接在上方输入框手动填写模型名）
+                    </p>
+                  )}
                 </div>
               </div>
 
+              {/* 保留图3的代理/流式开关区 */}
               <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-[#E6E4DE] bg-[#FAF9F6] p-3 sm:grid-cols-2">
                 <label className="flex cursor-pointer items-center justify-between gap-2 text-xs text-[#3F3F46]">
                   <span>走本站代理转发（防跨域）</span>
